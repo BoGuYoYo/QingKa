@@ -12,6 +12,7 @@ import com.huang.qingka.data.prefs.AiConfigStore
 import com.huang.qingka.data.prefs.ProfileStore
 import com.huang.qingka.data.repo.DiaryRepository
 import com.huang.qingka.data.repo.WeightRepository
+import com.huang.qingka.data.util.ImageCompressor
 import com.huang.qingka.domain.FoodSource
 import com.huang.qingka.domain.MacroTargets
 import com.huang.qingka.domain.MealType
@@ -67,6 +68,7 @@ class HomeViewModel @Inject constructor(
   private val weightRepository: WeightRepository,
   private val profileStore: ProfileStore,
   private val aiConfigStore: AiConfigStore,
+  private val imageCompressor: ImageCompressor,
 ) : ViewModel() {
 
   private val todayFlow = MutableStateFlow(LocalDate.now().toEpochDay())
@@ -236,7 +238,8 @@ class HomeViewModel @Inject constructor(
   fun updateMealEntrySubItems(existing: FoodEntry, meal: MealType, items: List<MealSubItem>) {
     viewModelScope.launch {
       if (items.isEmpty()) {
-        diaryRepository.deleteFood(existing.id)
+        val orphanedPhoto = diaryRepository.deleteFood(existing.id)
+        imageCompressor.deletePhotoIfOwned(orphanedPhoto)
       } else {
         diaryRepository.updateFood(
           existing.copy(
@@ -256,7 +259,8 @@ class HomeViewModel @Inject constructor(
 
   fun deleteFood(id: Long) {
     viewModelScope.launch {
-      diaryRepository.deleteFood(id)
+      val orphanedPhoto = diaryRepository.deleteFood(id)
+      imageCompressor.deletePhotoIfOwned(orphanedPhoto)
     }
   }
 

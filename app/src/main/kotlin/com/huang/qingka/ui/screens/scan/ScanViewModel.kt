@@ -63,6 +63,7 @@ data class ScanUiState(
   val aiConfig: AiConfig = AiConfig(),
   val phase: ScanPhase = ScanPhase.Idle,
   val isSaving: Boolean = false,
+  val saveError: String? = null,
 ) {
   val isAiConfigured: Boolean get() = aiConfig.isConfigured
 }
@@ -124,21 +125,34 @@ class ScanViewModel @Inject constructor(
 
   fun selectMeal(meal: MealType) {
     savedStateHandle[KEY_SELECTED_MEAL] = meal.name
-    _uiState.update { it.copy(selectedMeal = meal) }
+    _uiState.update { it.copy(selectedMeal = meal, saveError = null) }
   }
 
   fun updateExtraHint(hint: String) {
     _uiState.update { it.copy(extraHint = hint) }
   }
 
+  private fun currentUnsavedPhotoPath(): String? = when (val p = _uiState.value.phase) {
+    is ScanPhase.Analyzing -> p.photoPath
+    is ScanPhase.Result -> p.photoPath
+    is ScanPhase.Error -> p.photoPath
+    else -> null
+  }?.takeIf { it.isNotBlank() } ?: lastSavedPhotoPath
+
   fun onImagePicked(uri: Uri) {
     analyzeJob?.cancel()
+    val stalePhoto = currentUnsavedPhotoPath()
+    lastCompressedBytes = null
+    lastSavedPhotoPath = null
     clearPersistedResult()
+    imageCompressor.deletePhotoIfOwned(stalePhoto)
+
     analyzeJob = viewModelScope.launch {
       val cfg = configStore.getCurrent()
       if (!cfg.isConfigured) {
         _uiState.update {
           it.copy(
+            saveError = null,
             phase = ScanPhase.Error(
               photoPath = null,
               message = "请先配置大模型 API（Base URL、API Key 与视觉模型名）后再进行拍照识别",
@@ -152,6 +166,7 @@ class ScanViewModel @Inject constructor(
       val prepared = runCatching { imageCompressor.compressAndSave(uri) }.getOrElse { err ->
         _uiState.update {
           it.copy(
+            saveError = null,
             phase = ScanPhase.Error(
               photoPath = null,
               message = err.message ?: "读取或压缩图片失败，请换一张图片重试",
@@ -188,10 +203,12 @@ class ScanViewModel @Inject constructor(
   }
 
   fun resetToIdle() {
+    val stalePhoto = currentUnsavedPhotoPath()
     lastCompressedBytes = null
     lastSavedPhotoPath = null
     clearPersistedResult()
-    _uiState.update { it.copy(phase = ScanPhase.Idle) }
+    imageCompressor.deletePhotoIfOwned(stalePhoto)
+    _uiState.update { it.copy(phase = ScanPhase.Idle, saveError = null) }
   }
 
   private suspend fun runAnalysis(cfg: AiConfig, jpegBytes: ByteArray, photoPath: String) {
@@ -289,6 +306,7 @@ class ScanViewModel @Inject constructor(
 
   fun addManualItem(draft: FoodDraft) {
     var nextResult: ScanPhase.Result? = null
+    var discardedPhoto: String? = null
     _uiState.update { state ->
       val newFood = AnalyzedFood(
         name = draft.name,
@@ -302,6 +320,7 @@ class ScanViewModel @Inject constructor(
       val next = when (val phase = state.phase) {
         is ScanPhase.Result -> {
           if (phase.items.isEmpty()) {
+            discardedPhoto = phase.photoPath
             phase.copy(
               photoPath = "",
               items = listOf(newFood),
@@ -312,15 +331,23 @@ class ScanViewModel @Inject constructor(
             phase.copy(items = phase.items + newFood)
           }
         }
-        else -> ScanPhase.Result(
-          photoPath = "",
-          items = listOf(newFood),
-          aiNote = "",
-          elapsedMs = 0L,
-        )
+        else -> {
+          discardedPhoto = currentUnsavedPhotoPath()
+          ScanPhase.Result(
+            photoPath = "",
+            items = listOf(newFood),
+            aiNote = "",
+            elapsedMs = 0L,
+          )
+        }
       }
       nextResult = next
-      state.copy(phase = next)
+      state.copy(phase = next, saveError = null)
+    }
+    if (!discardedPhoto.isNullOrBlank()) {
+      lastCompressedBytes = null
+      lastSavedPhotoPath = null
+      imageCompressor.deletePhotoIfOwned(discardedPhoto)
     }
     nextResult?.let(::persistResult)
   }
@@ -335,7 +362,7 @@ class ScanViewModel @Inject constructor(
     val res = state.phase as? ScanPhase.Result ?: return
     if (res.items.isEmpty()) return
 
-    _uiState.update { it.copy(isSaving = true) }
+    _uiState.update { it.copy(isSaving = true, saveError = null) }
     viewModelScope.launch {
       try {
         val subItems = res.items.map { item ->
@@ -365,8 +392,10 @@ class ScanViewModel @Inject constructor(
           aiNote = res.aiNote,
         )
         diaryRepository.addFood(unifiedEntry)
+        lastCompressedBytes = null
+        lastSavedPhotoPath = null
         clearPersistedResult()
-        _uiState.update { it.copy(isSaving = false, phase = ScanPhase.Saved) }
+        _uiState.update { it.copy(isSaving = false, saveError = null, phase = ScanPhase.Saved) }
       } catch (e: CancellationException) {
         _uiState.update { it.copy(isSaving = false) }
         throw e
@@ -374,11 +403,8 @@ class ScanViewModel @Inject constructor(
         _uiState.update {
           it.copy(
             isSaving = false,
-            phase = ScanPhase.Error(
-              photoPath = res.photoPath.takeIf { p -> p.isNotBlank() },
-              message = "保存记录失败，请重试",
-              detail = e.message,
-            ),
+            phase = res,
+            saveError = "保存记录失败：${e.message ?: "请重试"}",
           )
         }
       }
@@ -391,7 +417,7 @@ class ScanViewModel @Inject constructor(
       val current = state.phase as? ScanPhase.Result ?: return@update state
       val next = transform(current)
       nextResult = next
-      state.copy(phase = next)
+      state.copy(phase = next, saveError = null)
     }
     nextResult?.let(::persistResult)
   }

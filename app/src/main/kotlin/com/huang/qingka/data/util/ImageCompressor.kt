@@ -34,8 +34,25 @@ class ImageCompressor @Inject constructor(
 
   fun createTempCameraUri(): Uri {
     val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+    dir.listFiles()?.forEach { old ->
+      if (old.isFile && old.lastModified() < cutoff) {
+        runCatching { old.delete() }
+      }
+    }
     val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+  }
+
+  fun deletePhotoIfOwned(path: String?) {
+    if (path.isNullOrBlank()) return
+    runCatching {
+      val photosDir = File(context.filesDir, "photos").canonicalFile
+      val target = File(path).canonicalFile
+      if (target.parentFile == photosDir && target.exists()) {
+        target.delete()
+      }
+    }
   }
 
   suspend fun compressAndSave(uri: Uri, maxSidePx: Int = 1024, quality: Int = 80): PreparedMealImage =

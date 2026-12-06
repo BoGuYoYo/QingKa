@@ -57,6 +57,25 @@ class FoodJsonParserTest {
   }
 
   @Test
+  fun skipsCurlyBracesInProseBeforeValidFoodJson() {
+    val raw1 = """
+      结果格式示例：{food: name}
+      {"foods":[{"name":"米饭","grams":150,"kcal":174,"protein":3.2,"fat":0.4,"carbs":38}],"note":"清淡饮食"}
+    """.trimIndent()
+    val parsed1 = FoodJsonParser.parse(raw1)
+    assertEquals(1, parsed1.foods.size)
+    assertEquals("米饭", parsed1.foods[0].name)
+
+    val raw2 = """
+      注意{估算值仅供参考：
+      {"foods":[{"name":"拿铁","grams":300,"kcal":120,"protein":6.0,"fat":5.0,"carbs":12.0}],"note":""}
+    """.trimIndent()
+    val parsed2 = FoodJsonParser.parse(raw2)
+    assertEquals(1, parsed2.foods.size)
+    assertEquals("拿铁", parsed2.foods[0].name)
+  }
+
+  @Test
   fun throwsReadableExceptionOnInvalidJson() {
     val err = assertThrows(AiException::class.java) {
       FoodJsonParser.parse("不好意思，我无法识别这张图片。")

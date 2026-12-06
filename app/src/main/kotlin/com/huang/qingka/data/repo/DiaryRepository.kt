@@ -26,7 +26,12 @@ class DiaryRepository @Inject constructor(
 
   suspend fun updateFood(entry: FoodEntry) = foodDao.update(entry)
 
-  suspend fun deleteFood(id: Long) = foodDao.deleteById(id)
+  suspend fun deleteFood(id: Long): String? {
+    val existing = foodDao.getById(id)
+    foodDao.deleteById(id)
+    val path = existing?.photoPath?.takeIf { it.isNotBlank() } ?: return null
+    return if (foodDao.countByPhotoPath(path) == 0) path else null
+  }
 
   fun observeExercisesByDay(epochDay: Long): Flow<List<ExerciseEntry>> =
     exerciseDao.observeByDay(epochDay)

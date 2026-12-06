@@ -41,16 +41,12 @@ object FoodJsonParser {
       .replace(thinkTagRegex, "")
       .trim()
 
-    val jsonBlock = extractFirstJsonObject(cleaned)
+    val root = extractFoodJsonObject(cleaned)
       ?: throw AiException("AI 未返回有效的 JSON 结果，请重试或检查模型配置", detail = rawText.take(300))
-
-    val root = runCatching { tolerantJson.parseToJsonElement(jsonBlock) as? JsonObject }
-      .getOrNull()
-      ?: throw AiException("AI 返回的数据格式解析失败，请重试", detail = jsonBlock.take(300))
 
     val foodsElement = root["foods"] ?: root["items"]
     val foodsArray = foodsElement as? JsonArray
-      ?: throw AiException("AI 返回结果缺少 foods 食物列表字段", detail = jsonBlock.take(300))
+      ?: throw AiException("AI 返回结果缺少 foods 食物列表字段", detail = root.toString().take(300))
 
     val foods = foodsArray.mapNotNull { elem ->
       val obj = elem as? JsonObject ?: return@mapNotNull null
@@ -80,15 +76,48 @@ object FoodJsonParser {
   }
 
   /**
-   * Extracts the first balanced `{ ... }` JSON object from arbitrary text (including markdown fences).
+   * Scans candidate `{ ... }` JSON blocks (skipping non-food curly-brace prose snippets or
+   * stray unmatched `{` before the actual JSON) and returns the first JsonObject containing
+   * a `foods` or `items` array, falling back to the first valid JsonObject if none matches.
    */
-  internal fun extractFirstJsonObject(text: String): String? {
-    var start = -1
+  internal fun extractFoodJsonObject(text: String): JsonObject? {
+    var fallbackObject: JsonObject? = null
+    var idx = 0
+
+    while (idx < text.length) {
+      val open = text.indexOf('{', idx)
+      if (open < 0) break
+
+      val close = findMatchingBrace(text, open)
+      if (close < 0) {
+        // Stray unmatched `{` in prose; advance past it and keep scanning
+        idx = open + 1
+        continue
+      }
+
+      val candidate = text.substring(open, close + 1)
+      val parsed = runCatching { tolerantJson.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
+      if (parsed != null) {
+        if (parsed["foods"] is JsonArray || parsed["items"] is JsonArray) {
+          return parsed
+        }
+        if (fallbackObject == null) {
+          fallbackObject = parsed
+        }
+        idx = close + 1
+      } else {
+        idx = open + 1
+      }
+    }
+    return fallbackObject
+  }
+
+  private fun findMatchingBrace(text: String, openIndex: Int): Int {
     var depth = 0
     var inString = false
     var escaped = false
 
-    for (i in text.indices) {
+    for (i in openIndex until text.length) {
       val ch = text[i]
       if (escaped) {
         escaped = false
@@ -104,19 +133,14 @@ object FoodJsonParser {
       }
       if (!inString) {
         if (ch == '{') {
-          if (depth == 0) start = i
           depth++
         } else if (ch == '}') {
-          if (depth > 0) {
-            depth--
-            if (depth == 0 && start >= 0) {
-              return text.substring(start, i + 1)
-            }
-          }
+          depth--
+          if (depth == 0) return i
         }
       }
     }
-    return null
+    return -1
   }
 
   private fun JsonObject.stringField(vararg keys: String): String? {

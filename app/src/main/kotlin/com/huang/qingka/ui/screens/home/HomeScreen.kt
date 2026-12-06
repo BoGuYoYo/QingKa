@@ -57,7 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,10 +78,13 @@ import coil.compose.AsyncImage
 import com.huang.qingka.data.db.ExerciseEntry
 import com.huang.qingka.data.db.FoodEntry
 import com.huang.qingka.data.db.MealSubItem
+import com.huang.qingka.data.db.MealSubItemsCodec
 import com.huang.qingka.data.db.WeightEntry
 import com.huang.qingka.domain.FoodSource
 import com.huang.qingka.domain.MealType
 import com.huang.qingka.domain.NutritionCalculator
+import com.huang.qingka.domain.formatFixed1
+import com.huang.qingka.domain.toInputDoubleOrNull
 import com.huang.qingka.ui.components.CalorieProgressBar
 import com.huang.qingka.ui.components.EditFoodDialog
 import com.huang.qingka.ui.components.EmptyStateCard
@@ -119,13 +122,16 @@ fun HomeScreen(
     viewModel.syncToday()
   }
 
-  var showFabSheet by remember { mutableStateOf(false) }
-  var addFoodMeal by remember { mutableStateOf<MealType?>(null) }
-  var editingSingleFood by remember { mutableStateOf<FoodEntry?>(null) }
-  var inspectingMealEntry by remember { mutableStateOf<FoodEntry?>(null) }
-  var showExerciseDialog by remember { mutableStateOf(false) }
-  var showWeightDialog by remember { mutableStateOf(false) }
-  var showWeightHistorySheet by remember { mutableStateOf(false) }
+  var showFabSheet by rememberSaveable { mutableStateOf(false) }
+  var addFoodMeal by rememberSaveable { mutableStateOf<MealType?>(null) }
+  var editingSingleFoodId by rememberSaveable { mutableStateOf<Long?>(null) }
+  var inspectingMealEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+  var showExerciseDialog by rememberSaveable { mutableStateOf(false) }
+  var showWeightDialog by rememberSaveable { mutableStateOf(false) }
+  var showWeightHistorySheet by rememberSaveable { mutableStateOf(false) }
+
+  val editingSingleFood = editingSingleFoodId?.let { id -> state.foods.find { it.id == id } }
+  val inspectingMealEntry = inspectingMealEntryId?.let { id -> state.foods.find { it.id == id } }
 
   Box(
     modifier = Modifier
@@ -206,9 +212,9 @@ fun HomeScreen(
                 onClickItem = { entry ->
                   val subs = entry.decodedSubItems()
                   if (subs.size > 1 || entry.aiNote.isNotBlank() || !entry.photoPath.isNullOrBlank()) {
-                    inspectingMealEntry = entry
+                    inspectingMealEntryId = entry.id
                   } else {
-                    editingSingleFood = entry
+                    editingSingleFoodId = entry.id
                   }
                 },
                 onDeleteItem = { viewModel.deleteFood(it.id) },
@@ -321,14 +327,14 @@ fun HomeScreen(
   inspectingMealEntry?.let { entry ->
     MealDetailBottomSheet(
       entry = entry,
-      onDismiss = { inspectingMealEntry = null },
+      onDismiss = { inspectingMealEntryId = null },
       onDeleteEntireMeal = {
         viewModel.deleteFood(entry.id)
-        inspectingMealEntry = null
+        inspectingMealEntryId = null
       },
       onSave = { meal, updatedSubItems ->
         viewModel.updateMealEntrySubItems(entry, meal, updatedSubItems)
-        inspectingMealEntry = null
+        inspectingMealEntryId = null
       },
     )
   }
@@ -363,12 +369,12 @@ fun HomeScreen(
       showMealSelector = true,
       onDelete = {
         viewModel.deleteFood(existing.id)
-        editingSingleFood = null
+        editingSingleFoodId = null
       },
-      onDismiss = { editingSingleFood = null },
+      onDismiss = { editingSingleFoodId = null },
       onConfirm = { draft ->
         viewModel.updateFood(existing, draft)
-        editingSingleFood = null
+        editingSingleFoodId = null
       },
     )
   }
@@ -450,28 +456,31 @@ private fun MealDetailBottomSheet(
   onDeleteEntireMeal: () -> Unit,
   onSave: (MealType, List<MealSubItem>) -> Unit,
 ) {
-  var selectedMeal by remember(entry.id) { mutableStateOf(entry.meal) }
-  var subItems by remember(entry.id) {
+  var selectedMeal by rememberSaveable(entry.id) { mutableStateOf(entry.meal) }
+  var subItemsJson by rememberSaveable(entry.id) {
     val decoded = entry.decodedSubItems()
-    mutableStateOf(
-      if (decoded.isNotEmpty()) {
-        decoded
-      } else {
-        listOf(
-          MealSubItem(
-            name = entry.name,
-            grams = entry.grams,
-            kcal = entry.kcal,
-            protein = entry.protein,
-            fat = entry.fat,
-            carbs = entry.carbs,
-          ),
-        )
-      },
-    )
+    val initialList = if (decoded.isNotEmpty()) {
+      decoded
+    } else {
+      listOf(
+        MealSubItem(
+          name = entry.name,
+          grams = entry.grams,
+          kcal = entry.kcal,
+          protein = entry.protein,
+          fat = entry.fat,
+          carbs = entry.carbs,
+        ),
+      )
+    }
+    mutableStateOf(MealSubItemsCodec.encode(initialList))
   }
-  var editingSub by remember { mutableStateOf<MealSubItem?>(null) }
-  var showAddSub by remember { mutableStateOf(false) }
+  val subItems = MealSubItemsCodec.decode(subItemsJson)
+  fun updateSubItems(next: List<MealSubItem>) {
+    subItemsJson = MealSubItemsCodec.encode(next)
+  }
+  var editingSubId by rememberSaveable(entry.id) { mutableStateOf<String?>(null) }
+  var showAddSub by rememberSaveable(entry.id) { mutableStateOf(false) }
 
   val totalKcal = subItems.sumOf { it.kcal }
   val totalCarbs = subItems.sumOf { it.carbs }
@@ -561,7 +570,7 @@ private fun MealDetailBottomSheet(
                     .size(36.dp)
                     .clip(CircleShape)
                     .background(QingKaColors.SurfaceSubtle)
-                    .clickable { editingSub = sub },
+                    .clickable { editingSubId = sub.id },
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = QingKaColors.TextSecondary, modifier = Modifier.size(17.dp))
@@ -571,7 +580,7 @@ private fun MealDetailBottomSheet(
                     .size(36.dp)
                     .clip(CircleShape)
                     .background(QingKaColors.CoralContainer)
-                    .clickable { subItems = subItems.filterNot { it.id == sub.id } },
+                    .clickable { updateSubItems(subItems.filterNot { it.id == sub.id }) },
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(17.dp))
@@ -586,27 +595,29 @@ private fun MealDetailBottomSheet(
               NumberStepper(
                 value = sub.grams,
                 onValueChange = { newGrams ->
-                  subItems = subItems.map { item ->
-                    if (item.id == sub.id) {
-                      val scaled = NutritionCalculator.scaleByGrams(
-                        oldGrams = item.grams,
-                        newGrams = newGrams,
-                        kcal = item.kcal,
-                        protein = item.protein,
-                        fat = item.fat,
-                        carbs = item.carbs,
-                      )
-                      item.copy(
-                        grams = scaled.grams,
-                        kcal = scaled.kcal,
-                        protein = scaled.protein,
-                        fat = scaled.fat,
-                        carbs = scaled.carbs,
-                      )
-                    } else {
-                      item
-                    }
-                  }
+                  updateSubItems(
+                    subItems.map { item ->
+                      if (item.id == sub.id) {
+                        val scaled = NutritionCalculator.scaleByGrams(
+                          oldGrams = item.grams,
+                          newGrams = newGrams,
+                          kcal = item.kcal,
+                          protein = item.protein,
+                          fat = item.fat,
+                          carbs = item.carbs,
+                        )
+                        item.copy(
+                          grams = scaled.grams,
+                          kcal = scaled.kcal,
+                          protein = scaled.protein,
+                          fat = scaled.fat,
+                          carbs = scaled.carbs,
+                        )
+                      } else {
+                        item
+                      }
+                    },
+                  )
                 },
                 step = step,
                 min = 5.0,
@@ -651,6 +662,7 @@ private fun MealDetailBottomSheet(
     }
   }
 
+  val editingSub = editingSubId?.let { id -> subItems.find { it.id == id } }
   editingSub?.let { sub ->
     EditFoodDialog(
       title = "编辑菜品",
@@ -663,23 +675,25 @@ private fun MealDetailBottomSheet(
         fat = sub.fat,
         carbs = sub.carbs,
       ),
-      onDismiss = { editingSub = null },
+      onDismiss = { editingSubId = null },
       onConfirm = { draft ->
-        subItems = subItems.map { item ->
-          if (item.id == sub.id) {
-            item.copy(
-              name = draft.name,
-              grams = draft.grams,
-              kcal = draft.kcal,
-              protein = draft.protein,
-              fat = draft.fat,
-              carbs = draft.carbs,
-            )
-          } else {
-            item
-          }
-        }
-        editingSub = null
+        updateSubItems(
+          subItems.map { item ->
+            if (item.id == sub.id) {
+              item.copy(
+                name = draft.name,
+                grams = draft.grams,
+                kcal = draft.kcal,
+                protein = draft.protein,
+                fat = draft.fat,
+                carbs = draft.carbs,
+              )
+            } else {
+              item
+            }
+          },
+        )
+        editingSubId = null
       },
     )
   }
@@ -690,13 +704,15 @@ private fun MealDetailBottomSheet(
       initial = FoodDraft(meal = selectedMeal),
       onDismiss = { showAddSub = false },
       onConfirm = { draft ->
-        subItems = subItems + MealSubItem(
-          name = draft.name,
-          grams = draft.grams,
-          kcal = draft.kcal,
-          protein = draft.protein,
-          fat = draft.fat,
-          carbs = draft.carbs,
+        updateSubItems(
+          subItems + MealSubItem(
+            name = draft.name,
+            grams = draft.grams,
+            kcal = draft.kcal,
+            protein = draft.protein,
+            fat = draft.fat,
+            carbs = draft.carbs,
+          ),
         )
         showAddSub = false
       },
@@ -1339,9 +1355,9 @@ private fun AddExerciseDialog(
   onDismiss: () -> Unit,
   onConfirm: (String, Double) -> Unit,
 ) {
-  var name by remember { mutableStateOf("快走 / 慢跑") }
-  var kcalText by remember { mutableStateOf("") }
-  var error by remember { mutableStateOf<String?>(null) }
+  var name by rememberSaveable { mutableStateOf("快走 / 慢跑") }
+  var kcalText by rememberSaveable { mutableStateOf("") }
+  var error by rememberSaveable { mutableStateOf<String?>(null) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -1375,7 +1391,7 @@ private fun AddExerciseDialog(
     },
     confirmButton = {
       TextButton(onClick = {
-        val k = kcalText.toDoubleOrNull()
+        val k = kcalText.toInputDoubleOrNull()
         if (k == null || k <= 0) {
           error = "请输入大于 0 的消耗千卡数"
         } else {
@@ -1397,8 +1413,8 @@ private fun AddWeightDialog(
   onDismiss: () -> Unit,
   onConfirm: (Double) -> Unit,
 ) {
-  var kgText by remember { mutableStateOf(String.format("%.1f", initialKg)) }
-  var error by remember { mutableStateOf<String?>(null) }
+  var kgText by rememberSaveable(initialKg) { mutableStateOf(initialKg.formatFixed1()) }
+  var error by rememberSaveable { mutableStateOf<String?>(null) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -1422,7 +1438,7 @@ private fun AddWeightDialog(
     },
     confirmButton = {
       TextButton(onClick = {
-        val kg = kgText.toDoubleOrNull()
+        val kg = kgText.toInputDoubleOrNull()
         if (kg == null || kg !in 20.0..300.0) {
           error = "请输入 20 ~ 300 之间的合理体重"
         } else {

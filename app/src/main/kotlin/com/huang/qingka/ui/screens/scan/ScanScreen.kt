@@ -101,8 +101,8 @@ fun ScanScreen(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
-  var editingItem by remember { mutableStateOf<AnalyzedFood?>(null) }
-  var showAddManualDialog by remember { mutableStateOf(false) }
+  var editingItemId by rememberSaveable { mutableStateOf<String?>(null) }
+  var showAddManualDialog by rememberSaveable { mutableStateOf(false) }
   var autoLaunchedOnce by rememberSaveable { mutableStateOf(false) }
 
   val cameraLauncher = rememberLauncherForActivityResult(
@@ -192,12 +192,27 @@ fun ScanScreen(
           color = Color.White,
           shadowElevation = 8.dp,
         ) {
-          Box(
+          Column(
             modifier = Modifier
               .fillMaxWidth()
               .navigationBarsPadding()
               .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            state.saveError?.let { err ->
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(QingKaShapes.InnerTile)
+                  .background(QingKaColors.CoralContainer)
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+              ) {
+                Text(
+                  text = err,
+                  style = MaterialTheme.typography.labelMedium.copy(color = QingKaColors.Coral),
+                )
+              }
+            }
             PillButton(
               text = if (state.isSaving) "正在保存…" else "保存为一条${state.selectedMeal.label}（共 $totalKcal 千卡）",
               onClick = viewModel::saveAllToDiary,
@@ -243,7 +258,7 @@ fun ScanScreen(
           onRetake = ::launchCamera,
           onPickGallery = ::launchGallery,
           onChangeGrams = viewModel::updateItemGrams,
-          onEditItem = { editingItem = it },
+          onEditItem = { editingItemId = it.localId },
           onDeleteItem = viewModel::removeItem,
           onAddManualItem = { showAddManualDialog = true },
           contentPadding = PaddingValues(
@@ -270,6 +285,7 @@ fun ScanScreen(
     }
   }
 
+  val editingItem = (state.phase as? ScanPhase.Result)?.items?.find { it.localId == editingItemId }
   editingItem?.let { item ->
     EditFoodDialog(
       title = "编辑食物信息",
@@ -282,10 +298,10 @@ fun ScanScreen(
         fat = item.fat,
         carbs = item.carbs,
       ),
-      onDismiss = { editingItem = null },
+      onDismiss = { editingItemId = null },
       onConfirm = { draft ->
         viewModel.updateItemFull(item.localId, draft)
-        editingItem = null
+        editingItemId = null
       },
     )
   }

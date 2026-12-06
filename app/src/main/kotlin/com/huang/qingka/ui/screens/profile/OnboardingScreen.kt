@@ -58,6 +58,8 @@ import com.huang.qingka.domain.GoalType
 import com.huang.qingka.domain.NutritionCalculator
 import com.huang.qingka.domain.Sex
 import com.huang.qingka.domain.UserProfile
+import com.huang.qingka.domain.formatFixed1
+import com.huang.qingka.domain.toInputDoubleOrNull
 import com.huang.qingka.ui.components.PillButton
 import com.huang.qingka.ui.components.RoundCard
 import com.huang.qingka.ui.theme.QingKaColors
@@ -101,8 +103,8 @@ fun ProfileSetupScreen(
       sex = p.sex
       birthYearText = p.birthYear.toString()
       heightText = p.heightCm.roundToInt().toString()
-      initialWeightText = String.format("%.1f", p.initialWeightKg)
-      targetWeightText = String.format("%.1f", p.targetWeightKg)
+      initialWeightText = p.initialWeightKg.formatFixed1()
+      targetWeightText = p.targetWeightKg.formatFixed1()
       activity = p.activityLevel
       goalType = p.goalType
       planDaysText = p.planDays.toString()
@@ -112,12 +114,12 @@ fun ProfileSetupScreen(
   }
 
   fun buildProfile(): UserProfile {
-    val birthYear = (birthYearText.toIntOrNull() ?: 2000).coerceIn(1930, LocalDate.now().year - 10)
-    val height = (heightText.toDoubleOrNull() ?: 165.0).coerceIn(100.0, 240.0)
-    val initKg = (initialWeightText.toDoubleOrNull() ?: 55.0).coerceIn(25.0, 250.0)
-    val targetKg = (targetWeightText.toDoubleOrNull() ?: 50.0).coerceIn(25.0, 250.0)
-    val days = (planDaysText.toIntOrNull() ?: 60).coerceIn(7, 365)
-    val manual = manualTargetText.toDoubleOrNull()?.takeIf { it >= 500.0 }
+    val birthYear = (birthYearText.trim().toIntOrNull() ?: 2000).coerceIn(1930, LocalDate.now().year - 10)
+    val height = (heightText.toInputDoubleOrNull() ?: 165.0).coerceIn(100.0, 240.0)
+    val initKg = (initialWeightText.toInputDoubleOrNull() ?: 55.0).coerceIn(25.0, 250.0)
+    val targetKg = (targetWeightText.toInputDoubleOrNull() ?: 50.0).coerceIn(25.0, 250.0)
+    val days = (planDaysText.trim().toIntOrNull() ?: 60).coerceIn(7, 365)
+    val manual = manualTargetText.toInputDoubleOrNull()?.takeIf { it >= 500.0 }
 
     return uiState.profile.copy(
       nickname = nickname.trim().ifBlank { "轻卡用户" },

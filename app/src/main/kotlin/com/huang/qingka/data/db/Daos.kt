@@ -27,6 +27,9 @@ interface FoodDao {
   @Update
   suspend fun update(entry: FoodEntry)
 
+  @Query("SELECT COUNT(*) FROM food_entries WHERE photoPath = :photoPath")
+  suspend fun countByPhotoPath(photoPath: String): Int
+
   @Query("DELETE FROM food_entries WHERE id = :id")
   suspend fun deleteById(id: Long)
 }

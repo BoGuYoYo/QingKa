@@ -34,6 +34,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.huang.qingka.domain.MealType
 import com.huang.qingka.domain.NutritionCalculator
+import com.huang.qingka.domain.formatFixed1
+import com.huang.qingka.domain.toInputDoubleOrNull
 import com.huang.qingka.ui.screens.profile.qingKaInputColors
 import com.huang.qingka.ui.theme.QingKaColors
 import com.huang.qingka.ui.theme.QingKaShapes
@@ -68,17 +70,17 @@ fun EditFoodDialog(
     mutableStateOf(if (initial.kcal > 0) initial.kcal.roundToInt().toString() else "")
   }
   var carbsText by rememberSaveable(initial.carbs) {
-    mutableStateOf(if (initial.carbs > 0) String.format("%.1f", initial.carbs) else "")
+    mutableStateOf(if (initial.carbs > 0) initial.carbs.formatFixed1() else "")
   }
   var proteinText by rememberSaveable(initial.protein) {
-    mutableStateOf(if (initial.protein > 0) String.format("%.1f", initial.protein) else "")
+    mutableStateOf(if (initial.protein > 0) initial.protein.formatFixed1() else "")
   }
   var fatText by rememberSaveable(initial.fat) {
-    mutableStateOf(if (initial.fat > 0) String.format("%.1f", initial.fat) else "")
+    mutableStateOf(if (initial.fat > 0) initial.fat.formatFixed1() else "")
   }
   var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
-  val previewKcal = kcalText.toDoubleOrNull() ?: 0.0
+  val previewKcal = kcalText.toInputDoubleOrNull() ?: 0.0
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -220,7 +222,7 @@ fun EditFoodDialog(
       TextButton(
         onClick = {
           val trimmed = name.trim()
-          val kcal = kcalText.toDoubleOrNull()
+          val kcal = kcalText.toInputDoubleOrNull()
           if (trimmed.isEmpty()) {
             errorText = "请输入食物名称"
             return@TextButton
@@ -233,11 +235,11 @@ fun EditFoodDialog(
             FoodDraft(
               name = trimmed,
               meal = meal,
-              grams = (gramsText.toDoubleOrNull() ?: 100.0).coerceAtLeast(1.0),
+              grams = (gramsText.toInputDoubleOrNull() ?: 100.0).coerceAtLeast(1.0),
               kcal = kcal,
-              carbs = (carbsText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-              protein = (proteinText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-              fat = (fatText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+              carbs = (carbsText.toInputDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+              protein = (proteinText.toInputDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+              fat = (fatText.toInputDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
             ),
           )
         },

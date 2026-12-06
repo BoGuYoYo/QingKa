@@ -70,6 +70,7 @@ class StatsViewModel @Inject constructor(
     val today = LocalDate.now().toEpochDay()
     if (todayFlow.value != today) {
       todayFlow.value = today
+      selectedIndexFlow.value = null
     }
   }
 
