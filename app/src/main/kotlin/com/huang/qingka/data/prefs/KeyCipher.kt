@@ -1,14 +1,21 @@
 package com.huang.qingka.data.prefs
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+class KeyCipherException(
+  message: String,
+  cause: Throwable,
+) : IllegalStateException(message, cause)
 
 /**
  * Encrypts sensitive strings (API keys) using Android Keystore AES-256-GCM.
@@ -22,10 +29,18 @@ class KeyCipher {
     private const val TAG_LENGTH_BITS = 128
   }
 
-  private fun getOrCreateSecretKey(): SecretKey {
+  @Synchronized
+  private fun getOrCreateSecretKey(forceRecreate: Boolean = false): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-    if (existing != null) return existing
+    if (forceRecreate && ks.containsAlias(KEY_ALIAS)) {
+      runCatching { ks.deleteEntry(KEY_ALIAS) }
+    } else {
+      val existing = runCatching { ks.getKey(KEY_ALIAS, null) as? SecretKey }.getOrNull()
+      if (existing != null) return existing
+      if (ks.containsAlias(KEY_ALIAS)) {
+        runCatching { ks.deleteEntry(KEY_ALIAS) }
+      }
+    }
 
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
     val spec = KeyGenParameterSpec.Builder(
@@ -42,17 +57,31 @@ class KeyCipher {
 
   fun encrypt(plainText: String): String {
     if (plainText.isEmpty()) return ""
-    return runCatching {
-      val cipher = Cipher.getInstance(TRANSFORMATION)
-      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-      val iv = cipher.iv
-      val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-      val buffer = ByteBuffer.allocate(4 + iv.size + encrypted.size)
-      buffer.putInt(iv.size)
-      buffer.put(iv)
-      buffer.put(encrypted)
-      Base64.getEncoder().encodeToString(buffer.array())
-    }.getOrElse { "" }
+    return try {
+      encryptWithKey(plainText, getOrCreateSecretKey(forceRecreate = false))
+    } catch (e: Exception) {
+      if (e is KeyPermanentlyInvalidatedException || e is UnrecoverableKeyException) {
+        try {
+          encryptWithKey(plainText, getOrCreateSecretKey(forceRecreate = true))
+        } catch (retryErr: Exception) {
+          throw KeyCipherException("API Key 加密失败，设备密钥库不可用", retryErr)
+        }
+      } else {
+        throw KeyCipherException("API Key 加密失败，设备密钥库不可用", e)
+      }
+    }
+  }
+
+  private fun encryptWithKey(plainText: String, key: SecretKey): String {
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    val iv = cipher.iv
+    val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+    val buffer = ByteBuffer.allocate(4 + iv.size + encrypted.size)
+    buffer.putInt(iv.size)
+    buffer.put(iv)
+    buffer.put(encrypted)
+    return Base64.getEncoder().encodeToString(buffer.array())
   }
 
   fun decrypt(cipherText: String): String {

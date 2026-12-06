@@ -71,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.huang.qingka.data.db.ExerciseEntry
@@ -112,6 +114,10 @@ fun HomeScreen(
   viewModel: HomeViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    viewModel.syncToday()
+  }
 
   var showFabSheet by remember { mutableStateOf(false) }
   var addFoodMeal by remember { mutableStateOf<MealType?>(null) }

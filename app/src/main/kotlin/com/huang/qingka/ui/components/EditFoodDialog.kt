@@ -23,7 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,14 +59,24 @@ fun EditFoodDialog(
   onDismiss: () -> Unit,
   onConfirm: (FoodDraft) -> Unit,
 ) {
-  var name by remember { mutableStateOf(initial.name) }
-  var meal by remember { mutableStateOf(initial.meal) }
-  var gramsText by remember { mutableStateOf(if (initial.grams > 0) initial.grams.roundToInt().toString() else "100") }
-  var kcalText by remember { mutableStateOf(if (initial.kcal > 0) initial.kcal.roundToInt().toString() else "") }
-  var carbsText by remember { mutableStateOf(if (initial.carbs > 0) String.format("%.1f", initial.carbs) else "") }
-  var proteinText by remember { mutableStateOf(if (initial.protein > 0) String.format("%.1f", initial.protein) else "") }
-  var fatText by remember { mutableStateOf(if (initial.fat > 0) String.format("%.1f", initial.fat) else "") }
-  var errorText by remember { mutableStateOf<String?>(null) }
+  var name by rememberSaveable(initial.name) { mutableStateOf(initial.name) }
+  var meal by rememberSaveable(initial.meal.name) { mutableStateOf(initial.meal) }
+  var gramsText by rememberSaveable(initial.grams) {
+    mutableStateOf(if (initial.grams > 0) initial.grams.roundToInt().toString() else "100")
+  }
+  var kcalText by rememberSaveable(initial.kcal) {
+    mutableStateOf(if (initial.kcal > 0) initial.kcal.roundToInt().toString() else "")
+  }
+  var carbsText by rememberSaveable(initial.carbs) {
+    mutableStateOf(if (initial.carbs > 0) String.format("%.1f", initial.carbs) else "")
+  }
+  var proteinText by rememberSaveable(initial.protein) {
+    mutableStateOf(if (initial.protein > 0) String.format("%.1f", initial.protein) else "")
+  }
+  var fatText by rememberSaveable(initial.fat) {
+    mutableStateOf(if (initial.fat > 0) String.format("%.1f", initial.fat) else "")
+  }
+  var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
   val previewKcal = kcalText.toDoubleOrNull() ?: 0.0
 

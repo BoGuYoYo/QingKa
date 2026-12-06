@@ -18,21 +18,26 @@ android {
     applicationId = "com.huang.qingka"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1.0"
+    versionCode = 3
+    versionName = "1.1.1"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
     val keystorePropsFile = rootProject.file("keystore.properties")
-    if (keystorePropsFile.exists()) {
+    val requireReleaseKeystore = providers.gradleProperty("requireReleaseKeystore")
+      .map { it.equals("true", ignoreCase = true) }
+      .getOrElse(false)
+    if (keystorePropsFile.isFile) {
       val props = Properties().apply { keystorePropsFile.inputStream().use(::load) }
       create("release") {
-        storeFile = rootProject.file(props.getProperty("storeFile"))
-        storePassword = props.getProperty("storePassword")
-        keyAlias = props.getProperty("keyAlias")
-        keyPassword = props.getProperty("keyPassword")
+        storeFile = rootProject.file(requireNotNull(props.getProperty("storeFile")) { "keystore.properties 缺少 storeFile" })
+        storePassword = requireNotNull(props.getProperty("storePassword")) { "keystore.properties 缺少 storePassword" }
+        keyAlias = requireNotNull(props.getProperty("keyAlias")) { "keystore.properties 缺少 keyAlias" }
+        keyPassword = requireNotNull(props.getProperty("keyPassword")) { "keystore.properties 缺少 keyPassword" }
       }
+    } else if (requireReleaseKeystore) {
+      error("已启用 requireReleaseKeystore=true，但未找到 keystore.properties")
     }
   }
 
@@ -40,7 +45,11 @@ android {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+      val releaseSigning = signingConfigs.findByName("release")
+      if (releaseSigning == null) {
+        logger.warn("未检测到 keystore.properties，release 构建将使用本地 debug 密钥签名（仅限个人侧载测试，上架商店请配置 keystore.properties）。")
+      }
+      signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
     }
   }
 

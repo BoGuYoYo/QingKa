@@ -24,6 +24,10 @@ class EndpointTest {
       "https://example.com/api/v3/chat/completions",
       Endpoint.chatCompletions("https://example.com/api/v3/chat/completions/"),
     )
+    assertEquals(
+      "http://192.168.1.20:8000/v1/chat/completions",
+      Endpoint.chatCompletions("http://192.168.1.20:8000/v1"),
+    )
   }
 
   @Test

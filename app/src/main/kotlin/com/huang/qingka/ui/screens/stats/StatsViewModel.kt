@@ -12,12 +12,16 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 enum class StatsPeriod(val label: String, val days: Int) {
   WEEK("近 7 天", 7),
@@ -50,10 +54,29 @@ class StatsViewModel @Inject constructor(
 ) : ViewModel() {
 
   private val periodFlow = MutableStateFlow(StatsPeriod.WEEK)
+  private val todayFlow = MutableStateFlow(LocalDate.now().toEpochDay())
   private val selectedIndexFlow = MutableStateFlow<Int?>(null)
 
-  private val rangeDataFlow = periodFlow.flatMapLatest { period ->
+  init {
+    viewModelScope.launch {
+      while (currentCoroutineContext().isActive) {
+        syncToday()
+        delay(30_000L)
+      }
+    }
+  }
+
+  fun syncToday() {
     val today = LocalDate.now().toEpochDay()
+    if (todayFlow.value != today) {
+      todayFlow.value = today
+    }
+  }
+
+  private val rangeDataFlow = combine(
+    periodFlow,
+    todayFlow,
+  ) { period, today -> period to today }.flatMapLatest { (period, today) ->
     val start = today - (period.days - 1)
     combine(
       diaryRepository.observeFoodsInRange(start, today),

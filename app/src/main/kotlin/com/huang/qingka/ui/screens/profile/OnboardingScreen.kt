@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,20 +79,20 @@ fun ProfileSetupScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-  var initialized by remember { mutableStateOf(false) }
-  var step by remember { mutableIntStateOf(0) }
+  var initialized by rememberSaveable { mutableStateOf(false) }
+  var step by rememberSaveable { mutableIntStateOf(0) }
   var isSaving by remember { mutableStateOf(false) }
 
-  var nickname by remember { mutableStateOf("轻卡用户") }
-  var sex by remember { mutableStateOf(Sex.FEMALE) }
-  var birthYearText by remember { mutableStateOf("2000") }
-  var heightText by remember { mutableStateOf("165") }
-  var initialWeightText by remember { mutableStateOf("55.0") }
-  var targetWeightText by remember { mutableStateOf("50.0") }
-  var activity by remember { mutableStateOf(ActivityLevel.LIGHT) }
-  var goalType by remember { mutableStateOf(GoalType.LOSE) }
-  var planDaysText by remember { mutableStateOf("60") }
-  var manualTargetText by remember { mutableStateOf("") }
+  var nickname by rememberSaveable { mutableStateOf("轻卡用户") }
+  var sex by rememberSaveable { mutableStateOf(Sex.FEMALE) }
+  var birthYearText by rememberSaveable { mutableStateOf("2000") }
+  var heightText by rememberSaveable { mutableStateOf("165") }
+  var initialWeightText by rememberSaveable { mutableStateOf("55.0") }
+  var targetWeightText by rememberSaveable { mutableStateOf("50.0") }
+  var activity by rememberSaveable { mutableStateOf(ActivityLevel.LIGHT) }
+  var goalType by rememberSaveable { mutableStateOf(GoalType.LOSE) }
+  var planDaysText by rememberSaveable { mutableStateOf("60") }
+  var manualTargetText by rememberSaveable { mutableStateOf("") }
 
   LaunchedEffect(uiState.loaded) {
     if (uiState.loaded && !initialized) {

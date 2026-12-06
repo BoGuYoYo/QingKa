@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 sealed interface ScanPhase {
   data object Idle : ScanPhase
@@ -46,6 +48,14 @@ sealed interface ScanPhase {
   data object Saved : ScanPhase
 }
 
+@Serializable
+internal data class SavedScanResult(
+  val photoPath: String,
+  val items: List<AnalyzedFood>,
+  val aiNote: String,
+  val elapsedMs: Long,
+)
+
 data class ScanUiState(
   val epochDay: Long = LocalDate.now().toEpochDay(),
   val selectedMeal: MealType = MealType.LUNCH,
@@ -59,27 +69,47 @@ data class ScanUiState(
 
 @HiltViewModel
 class ScanViewModel @Inject constructor(
-  savedStateHandle: SavedStateHandle,
+  private val savedStateHandle: SavedStateHandle,
   private val configStore: AiConfigStore,
   private val aiClient: AiVisionClient,
   private val imageCompressor: ImageCompressor,
   private val diaryRepository: DiaryRepository,
 ) : ViewModel() {
 
-  private val initialMealName: String? = savedStateHandle["meal"]
+  private companion object {
+    const val KEY_PENDING_RESULT = "pending_scan_result_v1"
+    const val KEY_SELECTED_MEAL = "selected_meal_v1"
+  }
+
+  private val savedJson = Json { ignoreUnknownKeys = true }
+
+  private val initialMealName: String? = savedStateHandle.get<String>(KEY_SELECTED_MEAL)
+    ?: savedStateHandle["meal"]
   private val initialEpochDay: Long = savedStateHandle["epochDay"] ?: LocalDate.now().toEpochDay()
+
+  private val restoredResult: ScanPhase.Result? = savedStateHandle.get<String>(KEY_PENDING_RESULT)
+    ?.let { raw -> runCatching { savedJson.decodeFromString<SavedScanResult>(raw) }.getOrNull() }
+    ?.let { saved ->
+      ScanPhase.Result(
+        photoPath = saved.photoPath,
+        items = saved.items,
+        aiNote = saved.aiNote,
+        elapsedMs = saved.elapsedMs,
+      )
+    }
 
   private val _uiState = MutableStateFlow(
     ScanUiState(
       epochDay = initialEpochDay,
       selectedMeal = runCatching { MealType.valueOf(initialMealName ?: "") }
         .getOrDefault(defaultMealForCurrentHour()),
+      phase = restoredResult ?: ScanPhase.Idle,
     ),
   )
   val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
 
   private var lastCompressedBytes: ByteArray? = null
-  private var lastSavedPhotoPath: String? = null
+  private var lastSavedPhotoPath: String? = restoredResult?.photoPath?.takeIf { it.isNotBlank() }
   private var analyzeJob: Job? = null
 
   init {
@@ -93,6 +123,7 @@ class ScanViewModel @Inject constructor(
   fun createTempCameraUri(): Uri = imageCompressor.createTempCameraUri()
 
   fun selectMeal(meal: MealType) {
+    savedStateHandle[KEY_SELECTED_MEAL] = meal.name
     _uiState.update { it.copy(selectedMeal = meal) }
   }
 
@@ -102,6 +133,7 @@ class ScanViewModel @Inject constructor(
 
   fun onImagePicked(uri: Uri) {
     analyzeJob?.cancel()
+    clearPersistedResult()
     analyzeJob = viewModelScope.launch {
       val cfg = configStore.getCurrent()
       if (!cfg.isConfigured) {
@@ -156,6 +188,9 @@ class ScanViewModel @Inject constructor(
   }
 
   fun resetToIdle() {
+    lastCompressedBytes = null
+    lastSavedPhotoPath = null
+    clearPersistedResult()
     _uiState.update { it.copy(phase = ScanPhase.Idle) }
   }
 
@@ -174,18 +209,17 @@ class ScanViewModel @Inject constructor(
 
     result.fold(
       onSuccess = { outcome ->
-        _uiState.update {
-          it.copy(
-            phase = ScanPhase.Result(
-              photoPath = photoPath,
-              items = outcome.analysis.foods,
-              aiNote = outcome.analysis.note,
-              elapsedMs = outcome.elapsedMs,
-            ),
-          )
-        }
+        val next = ScanPhase.Result(
+          photoPath = photoPath,
+          items = outcome.analysis.foods,
+          aiNote = outcome.analysis.note,
+          elapsedMs = outcome.elapsedMs,
+        )
+        _uiState.update { it.copy(phase = next) }
+        persistResult(next)
       },
       onFailure = { err ->
+        if (err is CancellationException) throw err
         val aiErr = err as? AiException
         _uiState.update {
           it.copy(
@@ -201,8 +235,7 @@ class ScanViewModel @Inject constructor(
   }
 
   fun updateItemGrams(localId: String, newGrams: Double) {
-    _uiState.update { state ->
-      val res = state.phase as? ScanPhase.Result ?: return@update state
+    updateResult { res ->
       val updated = res.items.map { item ->
         if (item.localId == localId) {
           val scaled = NutritionCalculator.scaleByGrams(
@@ -224,13 +257,12 @@ class ScanViewModel @Inject constructor(
           item
         }
       }
-      state.copy(phase = res.copy(items = updated))
+      res.copy(items = updated)
     }
   }
 
   fun updateItemFull(localId: String, draft: FoodDraft) {
-    _uiState.update { state ->
-      val res = state.phase as? ScanPhase.Result ?: return@update state
+    updateResult { res ->
       val updated = res.items.map { item ->
         if (item.localId == localId) {
           item.copy(
@@ -245,18 +277,18 @@ class ScanViewModel @Inject constructor(
           item
         }
       }
-      state.copy(phase = res.copy(items = updated))
+      res.copy(items = updated)
     }
   }
 
   fun removeItem(localId: String) {
-    _uiState.update { state ->
-      val res = state.phase as? ScanPhase.Result ?: return@update state
-      state.copy(phase = res.copy(items = res.items.filterNot { it.localId == localId }))
+    updateResult { res ->
+      res.copy(items = res.items.filterNot { it.localId == localId })
     }
   }
 
   fun addManualItem(draft: FoodDraft) {
+    var nextResult: ScanPhase.Result? = null
     _uiState.update { state ->
       val newFood = AnalyzedFood(
         name = draft.name,
@@ -267,18 +299,30 @@ class ScanViewModel @Inject constructor(
         carbs = draft.carbs,
         confidence = 1.0,
       )
-      when (val p = state.phase) {
-        is ScanPhase.Result -> state.copy(phase = p.copy(items = p.items + newFood))
-        else -> state.copy(
-          phase = ScanPhase.Result(
-            photoPath = lastSavedPhotoPath.orEmpty(),
-            items = listOf(newFood),
-            aiNote = "",
-            elapsedMs = 0L,
-          ),
+      val next = when (val phase = state.phase) {
+        is ScanPhase.Result -> {
+          if (phase.items.isEmpty()) {
+            phase.copy(
+              photoPath = "",
+              items = listOf(newFood),
+              aiNote = "",
+              elapsedMs = 0L,
+            )
+          } else {
+            phase.copy(items = phase.items + newFood)
+          }
+        }
+        else -> ScanPhase.Result(
+          photoPath = "",
+          items = listOf(newFood),
+          aiNote = "",
+          elapsedMs = 0L,
         )
       }
+      nextResult = next
+      state.copy(phase = next)
     }
+    nextResult?.let(::persistResult)
   }
 
   /**
@@ -321,6 +365,7 @@ class ScanViewModel @Inject constructor(
           aiNote = res.aiNote,
         )
         diaryRepository.addFood(unifiedEntry)
+        clearPersistedResult()
         _uiState.update { it.copy(isSaving = false, phase = ScanPhase.Saved) }
       } catch (e: CancellationException) {
         _uiState.update { it.copy(isSaving = false) }
@@ -338,6 +383,32 @@ class ScanViewModel @Inject constructor(
         }
       }
     }
+  }
+
+  private inline fun updateResult(transform: (ScanPhase.Result) -> ScanPhase.Result) {
+    var nextResult: ScanPhase.Result? = null
+    _uiState.update { state ->
+      val current = state.phase as? ScanPhase.Result ?: return@update state
+      val next = transform(current)
+      nextResult = next
+      state.copy(phase = next)
+    }
+    nextResult?.let(::persistResult)
+  }
+
+  private fun persistResult(result: ScanPhase.Result) {
+    savedStateHandle[KEY_PENDING_RESULT] = savedJson.encodeToString(
+      SavedScanResult(
+        photoPath = result.photoPath,
+        items = result.items,
+        aiNote = result.aiNote,
+        elapsedMs = result.elapsedMs,
+      ),
+    )
+  }
+
+  private fun clearPersistedResult() {
+    savedStateHandle.remove<String>(KEY_PENDING_RESULT)
   }
 
   private fun defaultMealForCurrentHour(): MealType {

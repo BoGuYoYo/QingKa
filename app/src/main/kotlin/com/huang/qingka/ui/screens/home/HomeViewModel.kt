@@ -23,16 +23,20 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
   val selectedEpochDay: Long = LocalDate.now().toEpochDay(),
+  val todayEpochDay: Long = LocalDate.now().toEpochDay(),
   val profile: UserProfile = UserProfile(),
   val aiConfig: AiConfig = AiConfig(),
   val hideWeightNumbers: Boolean = false,
@@ -51,7 +55,7 @@ data class HomeUiState(
   val remainingPlanDays: Int = 60,
   val latestWeight: WeightEntry? = null,
 ) {
-  val isToday: Boolean get() = selectedEpochDay == LocalDate.now().toEpochDay()
+  val isToday: Boolean get() = selectedEpochDay == todayEpochDay
   val foodsByMeal: Map<MealType, List<FoodEntry>>
     get() = MealType.entries.associateWith { m -> foods.filter { it.meal == m } }
 }
@@ -65,15 +69,46 @@ class HomeViewModel @Inject constructor(
   private val aiConfigStore: AiConfigStore,
 ) : ViewModel() {
 
-  private val selectedDayFlow = MutableStateFlow(LocalDate.now().toEpochDay())
+  private val todayFlow = MutableStateFlow(LocalDate.now().toEpochDay())
+  private val selectedDayFlow = MutableStateFlow(todayFlow.value)
   private val hideWeightFlow = MutableStateFlow(false)
 
-  private val dayDataFlow = selectedDayFlow.flatMapLatest { day ->
+  init {
+    viewModelScope.launch {
+      while (currentCoroutineContext().isActive) {
+        syncToday()
+        delay(30_000L)
+      }
+    }
+  }
+
+  fun syncToday() {
+    val nowDay = LocalDate.now().toEpochDay()
+    val prevToday = todayFlow.value
+    if (nowDay != prevToday) {
+      if (selectedDayFlow.value == prevToday) {
+        selectedDayFlow.value = nowDay
+      }
+      todayFlow.value = nowDay
+    }
+  }
+
+  private val dayDataFlow = combine(
+    selectedDayFlow,
+    todayFlow,
+  ) { selected, today -> selected to today }.flatMapLatest { (day, today) ->
     combine(
       diaryRepository.observeFoodsByDay(day),
       diaryRepository.observeExercisesByDay(day),
-    ) { foods, exercises -> Triple(day, foods, exercises) }
+    ) { foods, exercises -> Quad(day, today, foods, exercises) }
   }
+
+  private data class Quad(
+    val day: Long,
+    val today: Long,
+    val foods: List<FoodEntry>,
+    val exercises: List<ExerciseEntry>,
+  )
 
   val uiState: StateFlow<HomeUiState> = combine(
     dayDataFlow,
@@ -81,7 +116,7 @@ class HomeViewModel @Inject constructor(
     aiConfigStore.configFlow,
     weightRepository.observeAllDesc(),
     hideWeightFlow,
-  ) { (day, foods, exercises), profile, aiConfig, weightsDesc, hideWeight ->
+  ) { (day, today, foods, exercises), profile, aiConfig, weightsDesc, hideWeight ->
     val latestWeight = weightsDesc.firstOrNull()
     val currentKg = latestWeight?.kg ?: profile.initialWeightKg
     val targetKcal = NutritionCalculator.dailyTargetForProfile(profile, currentKg)
@@ -97,11 +132,12 @@ class HomeViewModel @Inject constructor(
     val planRemaining = NutritionCalculator.remainingPlanDays(
       startEpochDay = profile.planStartEpochDay,
       planDays = profile.planDays,
-      todayEpochDay = LocalDate.now().toEpochDay(),
+      todayEpochDay = today,
     )
 
     HomeUiState(
       selectedEpochDay = day,
+      todayEpochDay = today,
       profile = profile,
       aiConfig = aiConfig,
       hideWeightNumbers = hideWeight,
@@ -131,14 +167,16 @@ class HomeViewModel @Inject constructor(
   }
 
   fun nextDay() {
-    val today = LocalDate.now().toEpochDay()
+    syncToday()
+    val today = todayFlow.value
     if (selectedDayFlow.value < today) {
       selectedDayFlow.value += 1L
     }
   }
 
   fun jumpToToday() {
-    selectedDayFlow.value = LocalDate.now().toEpochDay()
+    syncToday()
+    selectedDayFlow.value = todayFlow.value
   }
 
   fun toggleHideWeight() {

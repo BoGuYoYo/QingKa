@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -74,6 +75,17 @@ fun AiSettingsScreen(
   viewModel: AiSettingsViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  if (!state.loaded) {
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(QingKaColors.Background),
+      contentAlignment = Alignment.Center,
+    ) {
+      CircularProgressIndicator(color = QingKaColors.Mint)
+    }
+    return
+  }
   val cfg = state.config
   val currentPreset = ProviderPresets.all.find { it.id == cfg.presetId }
   val normalizedEndpoint = runCatching { Endpoint.chatCompletions(cfg.baseUrl) }.getOrNull()
@@ -380,6 +392,19 @@ fun AiSettingsScreen(
           }
         }
         else -> {}
+      }
+
+      state.saveError?.let { errText ->
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(QingKaShapes.Pill)
+            .background(QingKaColors.CoralContainer)
+            .padding(vertical = 10.dp, horizontal = 16.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(errText, style = MaterialTheme.typography.labelLarge.copy(color = QingKaColors.Coral))
+        }
       }
 
       state.savedNotice?.let { notice ->
