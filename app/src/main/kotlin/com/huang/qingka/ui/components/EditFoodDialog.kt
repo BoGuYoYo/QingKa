@@ -1,7 +1,12 @@
 package com.huang.qingka.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,8 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -22,8 +25,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.huang.qingka.domain.MealType
@@ -43,11 +49,13 @@ data class FoodDraft(
   val carbs: Double = 0.0,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditFoodDialog(
   title: String,
   initial: FoodDraft,
   showMealSelector: Boolean = false,
+  onDelete: (() -> Unit)? = null,
   onDismiss: () -> Unit,
   onConfirm: (FoodDraft) -> Unit,
 ) {
@@ -66,7 +74,20 @@ fun EditFoodDialog(
     onDismissRequest = onDismiss,
     shape = QingKaShapes.Card,
     containerColor = Color.White,
-    title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+    title = {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        if (onDelete != null) {
+          TextButton(onClick = onDelete) {
+            Text("删除", color = QingKaColors.Coral)
+          }
+        }
+      }
+    },
     text = {
       Column(
         modifier = Modifier
@@ -75,23 +96,28 @@ fun EditFoodDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (showMealSelector) {
-          Row(
+          FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             MealType.entries.forEach { m ->
-              FilterChip(
-                selected = meal == m,
-                onClick = { meal = m },
-                label = { Text(m.label) },
-                shape = QingKaShapes.Pill,
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = QingKaColors.Mint,
-                  selectedLabelColor = Color.White,
-                  containerColor = QingKaColors.SurfaceSubtle,
-                ),
-                border = null,
-              )
+              val selected = meal == m
+              Box(
+                modifier = Modifier
+                  .clip(QingKaShapes.Pill)
+                  .background(if (selected) QingKaColors.Mint else QingKaColors.SurfaceSubtle)
+                  .clickable { meal = m }
+                  .padding(horizontal = 14.dp, vertical = 7.dp),
+              ) {
+                Text(
+                  text = m.label,
+                  style = MaterialTheme.typography.labelMedium.copy(
+                    color = if (selected) Color.White else QingKaColors.TextPrimary,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                  ),
+                )
+              }
             }
           }
         }

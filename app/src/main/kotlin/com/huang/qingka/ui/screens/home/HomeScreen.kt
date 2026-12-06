@@ -17,16 +17,20 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.MonitorWeight
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -50,8 +54,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.huang.qingka.data.db.ExerciseEntry
 import com.huang.qingka.data.db.FoodEntry
+import com.huang.qingka.data.db.MealSubItem
 import com.huang.qingka.data.db.WeightEntry
 import com.huang.qingka.domain.FoodSource
 import com.huang.qingka.domain.MealType
@@ -79,12 +84,15 @@ import com.huang.qingka.ui.components.CalorieProgressBar
 import com.huang.qingka.ui.components.EditFoodDialog
 import com.huang.qingka.ui.components.EmptyStateCard
 import com.huang.qingka.ui.components.FoodDraft
+import com.huang.qingka.ui.components.MacroPillRow
 import com.huang.qingka.ui.components.MealIconRow
 import com.huang.qingka.ui.components.MiniWeightDotLine
+import com.huang.qingka.ui.components.NumberStepper
 import com.huang.qingka.ui.components.PillButton
 import com.huang.qingka.ui.components.RoundCard
 import com.huang.qingka.ui.components.SemiRingProgress
 import com.huang.qingka.ui.screens.profile.qingKaInputColors
+import com.huang.qingka.ui.screens.scan.MealSelectorRow
 import com.huang.qingka.ui.theme.QingKaColors
 import com.huang.qingka.ui.theme.QingKaShapes
 import java.io.File
@@ -107,7 +115,8 @@ fun HomeScreen(
 
   var showFabSheet by remember { mutableStateOf(false) }
   var addFoodMeal by remember { mutableStateOf<MealType?>(null) }
-  var editingFood by remember { mutableStateOf<FoodEntry?>(null) }
+  var editingSingleFood by remember { mutableStateOf<FoodEntry?>(null) }
+  var inspectingMealEntry by remember { mutableStateOf<FoodEntry?>(null) }
   var showExerciseDialog by remember { mutableStateOf(false) }
   var showWeightDialog by remember { mutableStateOf(false) }
   var showWeightHistorySheet by remember { mutableStateOf(false) }
@@ -136,7 +145,7 @@ fun HomeScreen(
         )
       }
 
-      // Card 1: Weight Progress Card (Reference top card)
+      // Card 1: Weight Progress Card
       item(key = "weight_progress") {
         WeightProgressCard(
           state = state,
@@ -145,7 +154,7 @@ fun HomeScreen(
         )
       }
 
-      // Card 2: Diet Calorie Card (Reference middle hero card)
+      // Card 2: Diet Calorie Card
       item(key = "diet_card") {
         DietSummaryCard(
           state = state,
@@ -157,7 +166,7 @@ fun HomeScreen(
         )
       }
 
-      // Card 3: Weight Record Quick Card (Reference bottom card)
+      // Card 3: Weight Record Quick Card
       item(key = "weight_record_card") {
         WeightRecordCard(
           state = state,
@@ -188,7 +197,14 @@ fun HomeScreen(
                 meal = meal,
                 items = mealItems,
                 onAddMore = { onOpenScan(meal, state.selectedEpochDay, null) },
-                onEditItem = { editingFood = it },
+                onClickItem = { entry ->
+                  val subs = entry.decodedSubItems()
+                  if (subs.size > 1 || entry.aiNote.isNotBlank() || !entry.photoPath.isNullOrBlank()) {
+                    inspectingMealEntry = entry
+                  } else {
+                    editingSingleFood = entry
+                  }
+                },
                 onDeleteItem = { viewModel.deleteFood(it.id) },
               )
             }
@@ -207,7 +223,7 @@ fun HomeScreen(
       }
     }
 
-    // Floating mint '+' FAB mirroring reference screenshot
+    // Floating mint '+' FAB
     FloatingActionButton(
       onClick = { showFabSheet = true },
       modifier = Modifier
@@ -295,6 +311,22 @@ fun HomeScreen(
     }
   }
 
+  // Unified meal detail & editor bottom sheet (for photo/multi-dish meals)
+  inspectingMealEntry?.let { entry ->
+    MealDetailBottomSheet(
+      entry = entry,
+      onDismiss = { inspectingMealEntry = null },
+      onDeleteEntireMeal = {
+        viewModel.deleteFood(entry.id)
+        inspectingMealEntry = null
+      },
+      onSave = { meal, updatedSubItems ->
+        viewModel.updateMealEntrySubItems(entry, meal, updatedSubItems)
+        inspectingMealEntry = null
+      },
+    )
+  }
+
   // Manual add food dialog
   addFoodMeal?.let { meal ->
     EditFoodDialog(
@@ -309,8 +341,8 @@ fun HomeScreen(
     )
   }
 
-  // Edit existing food dialog
-  editingFood?.let { existing ->
+  // Edit single food dialog
+  editingSingleFood?.let { existing ->
     EditFoodDialog(
       title = "修改食物记录",
       initial = FoodDraft(
@@ -323,10 +355,14 @@ fun HomeScreen(
         carbs = existing.carbs,
       ),
       showMealSelector = true,
-      onDismiss = { editingFood = null },
+      onDelete = {
+        viewModel.deleteFood(existing.id)
+        editingSingleFood = null
+      },
+      onDismiss = { editingSingleFood = null },
       onConfirm = { draft ->
         viewModel.updateFood(existing, draft)
-        editingFood = null
+        editingSingleFood = null
       },
     )
   }
@@ -400,6 +436,268 @@ fun HomeScreen(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MealDetailBottomSheet(
+  entry: FoodEntry,
+  onDismiss: () -> Unit,
+  onDeleteEntireMeal: () -> Unit,
+  onSave: (MealType, List<MealSubItem>) -> Unit,
+) {
+  var selectedMeal by remember(entry.id) { mutableStateOf(entry.meal) }
+  var subItems by remember(entry.id) {
+    val decoded = entry.decodedSubItems()
+    mutableStateOf(
+      if (decoded.isNotEmpty()) {
+        decoded
+      } else {
+        listOf(
+          MealSubItem(
+            name = entry.name,
+            grams = entry.grams,
+            kcal = entry.kcal,
+            protein = entry.protein,
+            fat = entry.fat,
+            carbs = entry.carbs,
+          ),
+        )
+      },
+    )
+  }
+  var editingSub by remember { mutableStateOf<MealSubItem?>(null) }
+  var showAddSub by remember { mutableStateOf(false) }
+
+  val totalKcal = subItems.sumOf { it.kcal }
+  val totalCarbs = subItems.sumOf { it.carbs }
+  val totalProtein = subItems.sumOf { it.protein }
+  val totalFat = subItems.sumOf { it.fat }
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    shape = QingKaShapes.Sheet,
+    containerColor = QingKaColors.Background,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 28.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("餐食明细", style = MaterialTheme.typography.titleLarge)
+        Text(
+          text = "${totalKcal.roundToInt()} 千卡 · ${NutritionCalculator.kcalToKj(totalKcal).roundToInt()} 千焦",
+          style = MaterialTheme.typography.titleSmall.copy(color = QingKaColors.MintDark, fontWeight = FontWeight.Bold),
+        )
+      }
+
+      val photoFile = entry.photoPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+      if (photoFile != null) {
+        AsyncImage(
+          model = photoFile,
+          contentDescription = entry.name,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(160.dp)
+            .clip(QingKaShapes.Card),
+        )
+      }
+
+      RoundCard(contentPadding = PaddingValues(14.dp)) {
+        Text("所属餐次", style = MaterialTheme.typography.labelMedium)
+        Spacer(Modifier.height(8.dp))
+        MealSelectorRow(selectedMeal = selectedMeal, onSelectMeal = { selectedMeal = it })
+        Spacer(Modifier.height(10.dp))
+        MacroPillRow(carbs = totalCarbs, protein = totalProtein, fat = totalFat)
+        if (entry.aiNote.isNotBlank()) {
+          Spacer(Modifier.height(10.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(QingKaShapes.InnerTile)
+              .background(QingKaColors.MintContainer)
+              .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = QingKaColors.MintDark, modifier = Modifier.size(16.dp))
+            Text(entry.aiNote, style = MaterialTheme.typography.bodyMedium.copy(color = QingKaColors.TextPrimary))
+          }
+        }
+      }
+
+      subItems.forEach { sub ->
+        key(sub.id) {
+          val step = if (sub.grams >= 100.0) 20.0 else 10.0
+          RoundCard(contentPadding = PaddingValues(14.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(sub.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                Text(
+                  text = "${sub.kcal.roundToInt()} 千卡 · 碳${sub.carbs.roundToInt()} 蛋${sub.protein.roundToInt()} 脂${sub.fat.roundToInt()}",
+                  style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                )
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                  modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(QingKaColors.SurfaceSubtle)
+                    .clickable { editingSub = sub },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = QingKaColors.TextSecondary, modifier = Modifier.size(17.dp))
+                }
+                Box(
+                  modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(QingKaColors.CoralContainer)
+                    .clickable { subItems = subItems.filterNot { it.id == sub.id } },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(17.dp))
+                }
+              }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.End,
+            ) {
+              NumberStepper(
+                value = sub.grams,
+                onValueChange = { newGrams ->
+                  subItems = subItems.map { item ->
+                    if (item.id == sub.id) {
+                      val scaled = NutritionCalculator.scaleByGrams(
+                        oldGrams = item.grams,
+                        newGrams = newGrams,
+                        kcal = item.kcal,
+                        protein = item.protein,
+                        fat = item.fat,
+                        carbs = item.carbs,
+                      )
+                      item.copy(
+                        grams = scaled.grams,
+                        kcal = scaled.kcal,
+                        protein = scaled.protein,
+                        fat = scaled.fat,
+                        carbs = scaled.carbs,
+                      )
+                    } else {
+                      item
+                    }
+                  }
+                },
+                step = step,
+                min = 5.0,
+                max = 3000.0,
+              )
+            }
+          }
+        }
+      }
+
+      PillButton(
+        text = "向本餐添加一项食物",
+        onClick = { showAddSub = true },
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = Color.White,
+        contentColor = QingKaColors.MintDark,
+        icon = Icons.Rounded.Add,
+        height = 44.dp,
+      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        PillButton(
+          text = "删除整条",
+          onClick = onDeleteEntireMeal,
+          modifier = Modifier.weight(0.42f),
+          containerColor = QingKaColors.CoralContainer,
+          contentColor = QingKaColors.Coral,
+          icon = Icons.Rounded.DeleteOutline,
+          height = 48.dp,
+        )
+        PillButton(
+          text = if (subItems.isEmpty()) "确认删除" else "保存修改",
+          onClick = { onSave(selectedMeal, subItems) },
+          modifier = Modifier.weight(0.58f),
+          icon = Icons.Rounded.Check,
+          height = 48.dp,
+        )
+      }
+    }
+  }
+
+  editingSub?.let { sub ->
+    EditFoodDialog(
+      title = "编辑菜品",
+      initial = FoodDraft(
+        name = sub.name,
+        meal = selectedMeal,
+        grams = sub.grams,
+        kcal = sub.kcal,
+        protein = sub.protein,
+        fat = sub.fat,
+        carbs = sub.carbs,
+      ),
+      onDismiss = { editingSub = null },
+      onConfirm = { draft ->
+        subItems = subItems.map { item ->
+          if (item.id == sub.id) {
+            item.copy(
+              name = draft.name,
+              grams = draft.grams,
+              kcal = draft.kcal,
+              protein = draft.protein,
+              fat = draft.fat,
+              carbs = draft.carbs,
+            )
+          } else {
+            item
+          }
+        }
+        editingSub = null
+      },
+    )
+  }
+
+  if (showAddSub) {
+    EditFoodDialog(
+      title = "添加菜品",
+      initial = FoodDraft(meal = selectedMeal),
+      onDismiss = { showAddSub = false },
+      onConfirm = { draft ->
+        subItems = subItems + MealSubItem(
+          name = draft.name,
+          grams = draft.grams,
+          kcal = draft.kcal,
+          protein = draft.protein,
+          fat = draft.fat,
+          carbs = draft.carbs,
+        )
+        showAddSub = false
+      },
+    )
+  }
+}
+
 @Composable
 private fun HomeTopHeader(
   epochDay: Long,
@@ -426,7 +724,6 @@ private fun HomeTopHeader(
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    // Date switcher pill
     Row(
       modifier = Modifier
         .clip(QingKaShapes.Pill)
@@ -455,7 +752,6 @@ private fun HomeTopHeader(
       }
     }
 
-    // AI Model status badge
     Row(
       modifier = Modifier
         .clip(QingKaShapes.Pill)
@@ -578,7 +874,6 @@ private fun DietSummaryCard(
 
     Spacer(Modifier.height(16.dp))
 
-    // Remaining + Diet tile + Exercise tile (mirroring reference layout!)
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -608,7 +903,6 @@ private fun DietSummaryCard(
         }
       }
 
-      // Diet intake tile
       Column(
         modifier = Modifier
           .weight(0.92f)
@@ -628,7 +922,6 @@ private fun DietSummaryCard(
         Text("饮食", style = MaterialTheme.typography.labelMedium)
       }
 
-      // Exercise tile
       Column(
         modifier = Modifier
           .weight(0.92f)
@@ -672,6 +965,7 @@ private fun DietSummaryCard(
       onLunchClick = { onMealClick(MealType.LUNCH) },
       onDinnerClick = { onMealClick(MealType.DINNER) },
       onSnackClick = { onMealClick(MealType.SNACK) },
+      onTreatsClick = { onMealClick(MealType.TREATS) },
       onExerciseClick = onExerciseClick,
     )
 
@@ -767,7 +1061,7 @@ private fun MealGroupCard(
   meal: MealType,
   items: List<FoodEntry>,
   onAddMore: () -> Unit,
-  onEditItem: (FoodEntry) -> Unit,
+  onClickItem: (FoodEntry) -> Unit,
   onDeleteItem: (FoodEntry) -> Unit,
 ) {
   val totalKcal = items.sumOf { it.kcal }.roundToInt()
@@ -798,35 +1092,45 @@ private fun MealGroupCard(
 
     Spacer(Modifier.height(10.dp))
     items.forEachIndexed { idx, entry ->
-      if (idx > 0) {
-        HorizontalDivider(color = QingKaColors.Divider, modifier = Modifier.padding(vertical = 8.dp))
-      }
-      val dismissState = rememberSwipeToDismissBoxState()
-      LaunchedEffect(dismissState.currentValue) {
-        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
-          onDeleteItem(entry)
+      key(entry.id) {
+        if (idx > 0) {
+          HorizontalDivider(color = QingKaColors.Divider, modifier = Modifier.padding(vertical = 8.dp))
         }
-      }
-      SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .clip(QingKaShapes.InnerTile)
-              .background(QingKaColors.CoralContainer)
-              .padding(horizontal = 18.dp),
-            contentAlignment = Alignment.CenterEnd,
-          ) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral)
-          }
-        },
-      ) {
-        FoodEntryRow(
-          entry = entry,
-          onClick = { onEditItem(entry) },
+        val dismissState = rememberSwipeToDismissBoxState(
+          positionalThreshold = { totalDistance -> totalDistance * 0.28f },
         )
+        SwipeToDismissBox(
+          state = dismissState,
+          enableDismissFromStartToEnd = false,
+          onDismiss = { direction ->
+            if (direction == SwipeToDismissBoxValue.EndToStart) {
+              onDeleteItem(entry)
+            }
+          },
+          backgroundContent = {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .clip(QingKaShapes.InnerTile)
+                .background(QingKaColors.CoralContainer)
+                .padding(horizontal = 18.dp),
+              contentAlignment = Alignment.CenterEnd,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(20.dp))
+                Text("删除", style = MaterialTheme.typography.labelMedium.copy(color = QingKaColors.Coral))
+              }
+            }
+          },
+        ) {
+          FoodEntryRow(
+            entry = entry,
+            onClick = { onClickItem(entry) },
+          )
+        }
       }
     }
   }
@@ -837,6 +1141,7 @@ private fun FoodEntryRow(
   entry: FoodEntry,
   onClick: () -> Unit,
 ) {
+  val subCount = entry.decodedSubItems().size
   Row(
     modifier = Modifier
       .fillMaxWidth()
@@ -870,13 +1175,24 @@ private fun FoodEntryRow(
     }
 
     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
           text = entry.name,
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
         )
+        if (subCount > 1) {
+          Text(
+            text = "${subCount}样",
+            style = MaterialTheme.typography.labelSmall.copy(color = QingKaColors.TextSecondary, fontSize = 10.sp),
+            modifier = Modifier
+              .clip(QingKaShapes.Pill)
+              .background(QingKaColors.SurfaceSubtle)
+              .padding(horizontal = 6.dp, vertical = 1.dp),
+          )
+        }
         if (entry.source == FoodSource.AI) {
           Text(
             text = "AI",
@@ -942,28 +1258,37 @@ private fun ExerciseGroupCard(
     }
     Spacer(Modifier.height(10.dp))
     items.forEachIndexed { idx, ex ->
-      if (idx > 0) HorizontalDivider(color = QingKaColors.Divider, modifier = Modifier.padding(vertical = 6.dp))
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          Box(
-            modifier = Modifier.size(36.dp).clip(CircleShape).background(QingKaColors.OrangeContainer),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(Icons.AutoMirrored.Rounded.DirectionsRun, contentDescription = null, tint = QingKaColors.Orange, modifier = Modifier.size(18.dp))
+      key(ex.id) {
+        if (idx > 0) HorizontalDivider(color = QingKaColors.Divider, modifier = Modifier.padding(vertical = 6.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+              modifier = Modifier.size(36.dp).clip(CircleShape).background(QingKaColors.OrangeContainer),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.AutoMirrored.Rounded.DirectionsRun, contentDescription = null, tint = QingKaColors.Orange, modifier = Modifier.size(18.dp))
+            }
+            Text(ex.name, style = MaterialTheme.typography.titleSmall)
           }
-          Text(ex.name, style = MaterialTheme.typography.titleSmall)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(
-            text = "-${ex.kcal.roundToInt()} 千卡",
-            style = MaterialTheme.typography.titleSmall.copy(color = QingKaColors.Orange, fontWeight = FontWeight.Bold),
-          )
-          IconButton(onClick = { onDelete(ex) }, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.TextTertiary, modifier = Modifier.size(18.dp))
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              text = "-${ex.kcal.roundToInt()} 千卡",
+              style = MaterialTheme.typography.titleSmall.copy(color = QingKaColors.Orange, fontWeight = FontWeight.Bold),
+            )
+            Box(
+              modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(QingKaColors.SurfaceSubtle)
+                .clickable { onDelete(ex) },
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(17.dp))
+            }
           }
         }
       }
@@ -1130,8 +1455,15 @@ private fun WeightHistoryRow(
       )
       Text(dateStr, style = MaterialTheme.typography.labelSmall)
     }
-    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-      Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(18.dp))
+    Box(
+      modifier = Modifier
+        .size(34.dp)
+        .clip(CircleShape)
+        .background(QingKaColors.CoralContainer)
+        .clickable(onClick = onDelete),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(17.dp))
     }
   }
 }

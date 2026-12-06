@@ -7,6 +7,7 @@ enum class MealType(val label: String) {
   LUNCH("午餐"),
   DINNER("晚餐"),
   SNACK("加餐"),
+  TREATS("零食"),
 }
 
 enum class FoodSource {
@@ -23,7 +24,7 @@ enum class ActivityLevel(val label: String, val desc: String, val factor: Double
   SEDENTARY("久坐办公", "日常伏案，较少运动", 1.2),
   LIGHT("轻度活动", "每周运动 1~3 次", 1.375),
   MODERATE("中度活动", "每周运动 3~5 次", 1.55),
-  ACTIVE("高度活跃", "每周运动 6~7 次", 1.725),
+  ACTIVE("高度活跃", "每周运动 6-7 次", 1.725),
 }
 
 enum class GoalType(val label: String, val desc: String) {

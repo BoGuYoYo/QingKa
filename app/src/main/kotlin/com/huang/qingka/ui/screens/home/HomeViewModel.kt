@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.huang.qingka.data.db.ExerciseEntry
 import com.huang.qingka.data.db.FoodEntry
+import com.huang.qingka.data.db.MealSubItem
+import com.huang.qingka.data.db.MealSubItemsCodec
 import com.huang.qingka.data.db.WeightEntry
 import com.huang.qingka.data.prefs.AiConfig
 import com.huang.qingka.data.prefs.AiConfigStore
@@ -172,8 +174,45 @@ class HomeViewModel @Inject constructor(
           protein = draft.protein,
           fat = draft.fat,
           carbs = draft.carbs,
+          subItemsJson = if (existing.decodedSubItems().size <= 1) {
+            MealSubItemsCodec.encode(
+              listOf(
+                MealSubItem(
+                  name = draft.name,
+                  grams = draft.grams,
+                  kcal = draft.kcal,
+                  protein = draft.protein,
+                  fat = draft.fat,
+                  carbs = draft.carbs,
+                ),
+              ),
+            )
+          } else {
+            existing.subItemsJson
+          },
         ),
       )
+    }
+  }
+
+  fun updateMealEntrySubItems(existing: FoodEntry, meal: MealType, items: List<MealSubItem>) {
+    viewModelScope.launch {
+      if (items.isEmpty()) {
+        diaryRepository.deleteFood(existing.id)
+      } else {
+        diaryRepository.updateFood(
+          existing.copy(
+            meal = meal,
+            name = MealSubItemsCodec.buildMealTitle(items),
+            grams = items.sumOf { it.grams },
+            kcal = items.sumOf { it.kcal },
+            protein = items.sumOf { it.protein },
+            fat = items.sumOf { it.fat },
+            carbs = items.sumOf { it.carbs },
+            subItemsJson = MealSubItemsCodec.encode(items),
+          ),
+        )
+      }
     }
   }
 

@@ -8,6 +8,8 @@ import com.huang.qingka.data.ai.AiException
 import com.huang.qingka.data.ai.AiVisionClient
 import com.huang.qingka.data.ai.AnalyzedFood
 import com.huang.qingka.data.db.FoodEntry
+import com.huang.qingka.data.db.MealSubItem
+import com.huang.qingka.data.db.MealSubItemsCodec
 import com.huang.qingka.data.prefs.AiConfig
 import com.huang.qingka.data.prefs.AiConfigStore
 import com.huang.qingka.data.repo.DiaryRepository
@@ -19,6 +21,7 @@ import com.huang.qingka.ui.components.FoodDraft
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +52,7 @@ data class ScanUiState(
   val extraHint: String = "",
   val aiConfig: AiConfig = AiConfig(),
   val phase: ScanPhase = ScanPhase.Idle,
+  val isSaving: Boolean = false,
 ) {
   val isAiConfigured: Boolean get() = aiConfig.isConfigured
 }
@@ -277,30 +281,62 @@ class ScanViewModel @Inject constructor(
     }
   }
 
+  /**
+   * Saves the entire meal recognition result as ONE unified FoodEntry row,
+   * preserving every individual dish inside `subItemsJson` for later inspection or editing.
+   */
   fun saveAllToDiary() {
     val state = _uiState.value
+    if (state.isSaving) return
     val res = state.phase as? ScanPhase.Result ?: return
     if (res.items.isEmpty()) return
 
+    _uiState.update { it.copy(isSaving = true) }
     viewModelScope.launch {
-      val now = System.currentTimeMillis()
-      val entries = res.items.mapIndexed { idx, item ->
-        FoodEntry(
+      try {
+        val subItems = res.items.map { item ->
+          MealSubItem(
+            id = item.localId,
+            name = item.name,
+            grams = item.grams,
+            kcal = item.kcal,
+            protein = item.protein,
+            fat = item.fat,
+            carbs = item.carbs,
+          )
+        }
+        val unifiedEntry = FoodEntry(
           epochDay = state.epochDay,
           meal = state.selectedMeal,
-          name = item.name,
-          grams = item.grams,
-          kcal = item.kcal,
-          protein = item.protein,
-          fat = item.fat,
-          carbs = item.carbs,
+          name = MealSubItemsCodec.buildMealTitle(subItems),
+          grams = subItems.sumOf { it.grams },
+          kcal = subItems.sumOf { it.kcal },
+          protein = subItems.sumOf { it.protein },
+          fat = subItems.sumOf { it.fat },
+          carbs = subItems.sumOf { it.carbs },
           photoPath = res.photoPath.takeIf { it.isNotBlank() },
           source = if (res.elapsedMs > 0) FoodSource.AI else FoodSource.MANUAL,
-          createdAt = now + idx,
+          createdAt = System.currentTimeMillis(),
+          subItemsJson = MealSubItemsCodec.encode(subItems),
+          aiNote = res.aiNote,
         )
+        diaryRepository.addFood(unifiedEntry)
+        _uiState.update { it.copy(isSaving = false, phase = ScanPhase.Saved) }
+      } catch (e: CancellationException) {
+        _uiState.update { it.copy(isSaving = false) }
+        throw e
+      } catch (e: Exception) {
+        _uiState.update {
+          it.copy(
+            isSaving = false,
+            phase = ScanPhase.Error(
+              photoPath = res.photoPath.takeIf { p -> p.isNotBlank() },
+              message = "保存记录失败，请重试",
+              detail = e.message,
+            ),
+          )
+        }
       }
-      diaryRepository.addFoods(entries)
-      _uiState.update { it.copy(phase = ScanPhase.Saved) }
     }
   }
 

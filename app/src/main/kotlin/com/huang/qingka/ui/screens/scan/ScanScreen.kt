@@ -26,7 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -43,8 +44,6 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,15 +100,16 @@ fun ScanScreen(
   viewModel: ScanViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
   var editingItem by remember { mutableStateOf<AnalyzedFood?>(null) }
   var showAddManualDialog by remember { mutableStateOf(false) }
-  var autoLaunchedOnce by remember { mutableStateOf(false) }
+  var autoLaunchedOnce by rememberSaveable { mutableStateOf(false) }
 
   val cameraLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.TakePicture(),
   ) { success ->
-    val uri = pendingCameraUri
+    val uri = pendingCameraUriStr?.let(Uri::parse)
+    pendingCameraUriStr = null
     if (success && uri != null) {
       viewModel.onImagePicked(uri)
     }
@@ -128,7 +129,7 @@ fun ScanScreen(
       return
     }
     val uri = viewModel.createTempCameraUri()
-    pendingCameraUri = uri
+    pendingCameraUriStr = uri.toString()
     cameraLauncher.launch(uri)
   }
 
@@ -198,10 +199,12 @@ fun ScanScreen(
               .padding(horizontal = 16.dp, vertical = 12.dp),
           ) {
             PillButton(
-              text = "保存到${state.selectedMeal.label}（共 $totalKcal 千卡）",
+              text = if (state.isSaving) "正在保存…" else "保存为一条${state.selectedMeal.label}（共 $totalKcal 千卡）",
               onClick = viewModel::saveAllToDiary,
               modifier = Modifier.fillMaxWidth(),
               icon = Icons.Rounded.Check,
+              enabled = !state.isSaving,
+              loading = state.isSaving,
               height = 52.dp,
             )
           }
@@ -243,7 +246,12 @@ fun ScanScreen(
           onEditItem = { editingItem = it },
           onDeleteItem = viewModel::removeItem,
           onAddManualItem = { showAddManualDialog = true },
-          modifier = Modifier.padding(innerPadding),
+          contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = innerPadding.calculateTopPadding() + 8.dp,
+            bottom = innerPadding.calculateBottomPadding() + 24.dp,
+          ),
         )
       }
 
@@ -371,7 +379,7 @@ private fun ScanIdleContent(
       Text("拍摄或上传餐食照片", style = MaterialTheme.typography.titleMedium)
       Spacer(Modifier.height(6.dp))
       Text(
-        text = "尽量俯拍清晰展示食物分量，AI 会自动拆解每道菜的克数、大卡和三大营养素，识别后支持自由微调。",
+        text = "尽量俯拍清晰展示食物分量，AI 会自动拆解每道菜的克数、大卡和三大营养素，保存时会合并为一整条餐食记录。",
         style = MaterialTheme.typography.bodyMedium,
       )
       Spacer(Modifier.height(16.dp))
@@ -508,7 +516,7 @@ private fun ScanResultContent(
   onEditItem: (AnalyzedFood) -> Unit,
   onDeleteItem: (String) -> Unit,
   onAddManualItem: () -> Unit,
-  modifier: Modifier = Modifier,
+  contentPadding: PaddingValues,
 ) {
   val totalKcal = phase.items.sumOf { it.kcal }
   val totalKj = NutritionCalculator.kcalToKj(totalKcal)
@@ -516,146 +524,152 @@ private fun ScanResultContent(
   val totalProtein = phase.items.sumOf { it.protein }
   val totalFat = phase.items.sumOf { it.fat }
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .padding(horizontal = 16.dp, vertical = 8.dp),
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = contentPadding,
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     // Photo header if present
     if (phase.photoPath.isNotBlank() && File(phase.photoPath).exists()) {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(176.dp)
-          .clip(QingKaShapes.Card),
-      ) {
-        AsyncImage(
-          model = File(phase.photoPath),
-          contentDescription = "餐食照片",
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-        Row(
+      item(key = "photo_header") {
+        Box(
           modifier = Modifier
-            .align(Alignment.BottomEnd)
-            .padding(10.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .fillMaxWidth()
+            .height(176.dp)
+            .clip(QingKaShapes.Card),
         ) {
-          Surface(
-            onClick = onRetake,
-            shape = QingKaShapes.Pill,
-            color = Color.Black.copy(alpha = 0.55f),
+          AsyncImage(
+            model = File(phase.photoPath),
+            contentDescription = "餐食照片",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+          Row(
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Text(
-              text = "重拍",
-              style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-          }
-          Surface(
-            onClick = onPickGallery,
-            shape = QingKaShapes.Pill,
-            color = Color.Black.copy(alpha = 0.55f),
-          ) {
-            Text(
-              text = "换图",
-              style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            Surface(
+              onClick = onRetake,
+              shape = QingKaShapes.Pill,
+              color = Color.Black.copy(alpha = 0.55f),
+            ) {
+              Text(
+                text = "重拍",
+                style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              )
+            }
+            Surface(
+              onClick = onPickGallery,
+              shape = QingKaShapes.Pill,
+              color = Color.Black.copy(alpha = 0.55f),
+            ) {
+              Text(
+                text = "换图",
+                style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              )
+            }
           }
         }
       }
     }
 
     // Total calorie & macro overview
-    RoundCard {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text("本餐估算总热量", style = MaterialTheme.typography.labelMedium)
-          Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    item(key = "summary_card") {
+      RoundCard {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("本餐估算总热量", style = MaterialTheme.typography.labelMedium)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "${totalKcal.roundToInt()}",
+                style = MaterialTheme.typography.displayMedium.copy(color = QingKaColors.MintDark, fontSize = 36.sp),
+              )
+              Text(
+                text = "千卡",
+                style = MaterialTheme.typography.titleMedium.copy(color = QingKaColors.TextSecondary),
+                modifier = Modifier.padding(bottom = 5.dp),
+              )
+            }
             Text(
-              text = "${totalKcal.roundToInt()}",
-              style = MaterialTheme.typography.displayMedium.copy(color = QingKaColors.MintDark, fontSize = 36.sp),
+              text = "≈ ${totalKj.roundToInt()} 千焦 (kJ)",
+              style = MaterialTheme.typography.labelMedium,
             )
-            Text(
-              text = "千卡",
-              style = MaterialTheme.typography.titleMedium.copy(color = QingKaColors.TextSecondary),
-              modifier = Modifier.padding(bottom = 5.dp),
-            )
+            if (phase.elapsedMs > 0) {
+              Text(
+                text = "AI 识别耗时 ${String.format("%.1f", phase.elapsedMs / 1000.0)} 秒",
+                style = MaterialTheme.typography.labelSmall,
+              )
+            }
           }
-          Text(
-            text = "≈ ${totalKj.roundToInt()} 千焦 (kJ)",
-            style = MaterialTheme.typography.labelMedium,
+
+          MacroDonut(
+            carbsGrams = totalCarbs,
+            proteinGrams = totalProtein,
+            fatGrams = totalFat,
+            size = 96.dp,
+            strokeWidth = 11.dp,
+            centerTop = "${phase.items.size}项",
+            centerBottom = "食物",
           )
-          if (phase.elapsedMs > 0) {
-            Text(
-              text = "AI 识别耗时 ${String.format("%.1f", phase.elapsedMs / 1000.0)} 秒",
-              style = MaterialTheme.typography.labelSmall,
-            )
-          }
         }
 
-        MacroDonut(
-          carbsGrams = totalCarbs,
-          proteinGrams = totalProtein,
-          fatGrams = totalFat,
-          size = 96.dp,
-          strokeWidth = 11.dp,
-          centerTop = "${phase.items.size}项",
-          centerBottom = "食物",
-        )
-      }
+        Spacer(Modifier.height(14.dp))
+        MacroPillRow(carbs = totalCarbs, protein = totalProtein, fat = totalFat)
 
-      Spacer(Modifier.height(14.dp))
-      MacroPillRow(carbs = totalCarbs, protein = totalProtein, fat = totalFat)
-
-      if (phase.aiNote.isNotBlank()) {
-        Spacer(Modifier.height(12.dp))
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(QingKaShapes.InnerTile)
-            .background(QingKaColors.MintContainer)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = QingKaColors.MintDark, modifier = Modifier.size(16.dp))
-          Text(
-            text = phase.aiNote,
-            style = MaterialTheme.typography.bodyMedium.copy(color = QingKaColors.TextPrimary),
-          )
+        if (phase.aiNote.isNotBlank()) {
+          Spacer(Modifier.height(12.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(QingKaShapes.InnerTile)
+              .background(QingKaColors.MintContainer)
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
+          ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = QingKaColors.MintDark, modifier = Modifier.size(16.dp))
+            Text(
+              text = phase.aiNote,
+              style = MaterialTheme.typography.bodyMedium.copy(color = QingKaColors.TextPrimary),
+            )
+          }
         }
       }
     }
 
     // Meal selector
-    RoundCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
-      Text("保存至餐次", style = MaterialTheme.typography.titleSmall)
-      Spacer(Modifier.height(8.dp))
-      MealSelectorRow(selectedMeal = selectedMeal, onSelectMeal = onSelectMeal)
+    item(key = "meal_selector") {
+      RoundCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
+        Text("保存至餐次", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        MealSelectorRow(selectedMeal = selectedMeal, onSelectMeal = onSelectMeal)
+      }
     }
 
-    // Recognized food items
+    // Recognized food items — keyed by localId for exact hit-testing & smooth removal
     if (phase.items.isEmpty()) {
-      RoundCard {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text("图片中未识别出明确食物", style = MaterialTheme.typography.titleMedium)
-          Text("可以重新拍一张更清晰的照片，或点击下方手动添加食物", style = MaterialTheme.typography.bodyMedium)
+      item(key = "empty_items") {
+        RoundCard {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text("图片中未识别出明确食物", style = MaterialTheme.typography.titleMedium)
+            Text("可以重新拍一张更清晰的照片，或点击下方手动添加食物", style = MaterialTheme.typography.bodyMedium)
+          }
         }
       }
     } else {
-      phase.items.forEach { item ->
+      items(phase.items, key = { it.localId }) { item ->
         RecognizedFoodCard(
           item = item,
           onChangeGrams = { grams -> onChangeGrams(item.localId, grams) },
@@ -665,17 +679,17 @@ private fun ScanResultContent(
       }
     }
 
-    PillButton(
-      text = "手动添加一项食物",
-      onClick = onAddManualItem,
-      modifier = Modifier.fillMaxWidth(),
-      containerColor = Color.White,
-      contentColor = QingKaColors.MintDark,
-      icon = Icons.Rounded.Add,
-      height = 46.dp,
-    )
-
-    Spacer(Modifier.height(20.dp))
+    item(key = "add_manual_btn") {
+      PillButton(
+        text = "手动添加一项食物",
+        onClick = onAddManualItem,
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = Color.White,
+        contentColor = QingKaColors.MintDark,
+        icon = Icons.Rounded.Add,
+        height = 46.dp,
+      )
+    }
   }
 }
 
@@ -693,7 +707,7 @@ private fun RecognizedFoodCard(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Column(modifier = Modifier.weight(1f)) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(item.name, style = MaterialTheme.typography.titleMedium)
           if (item.confidence < 0.7) {
@@ -717,17 +731,46 @@ private fun RecognizedFoodCard(
           ),
         )
       }
-      Row {
-        IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-          Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = QingKaColors.TextSecondary, modifier = Modifier.size(18.dp))
+
+      // Explicit non-overlapping circular buttons (avoids Material3 IconButton 48dp hit-box overlap)
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(QingKaColors.SurfaceSubtle)
+            .clickable(onClick = onEdit),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Edit,
+            contentDescription = "编辑",
+            tint = QingKaColors.TextSecondary,
+            modifier = Modifier.size(18.dp),
+          )
         }
-        IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-          Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = QingKaColors.Coral, modifier = Modifier.size(18.dp))
+        Box(
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(QingKaColors.CoralContainer)
+            .clickable(onClick = onDelete),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DeleteOutline,
+            contentDescription = "删除",
+            tint = QingKaColors.Coral,
+            modifier = Modifier.size(18.dp),
+          )
         }
       }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(14.dp))
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -838,30 +881,34 @@ private fun ScanErrorContent(
 }
 
 @Composable
-private fun MealSelectorRow(
+fun MealSelectorRow(
   selectedMeal: MealType,
   onSelectMeal: (MealType) -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     MealType.entries.forEach { meal ->
       val selected = selectedMeal == meal
-      FilterChip(
-        selected = selected,
-        onClick = { onSelectMeal(meal) },
-        label = { Text(meal.label) },
-        shape = QingKaShapes.Pill,
-        modifier = Modifier.weight(1f),
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = QingKaColors.Mint,
-          selectedLabelColor = Color.White,
-          containerColor = QingKaColors.SurfaceSubtle,
-          labelColor = QingKaColors.TextPrimary,
-        ),
-        border = null,
-      )
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .clip(QingKaShapes.Pill)
+          .background(if (selected) QingKaColors.Mint else QingKaColors.SurfaceSubtle)
+          .clickable { onSelectMeal(meal) }
+          .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = meal.label,
+          style = MaterialTheme.typography.labelMedium.copy(
+            color = if (selected) Color.White else QingKaColors.TextPrimary,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+          ),
+        )
+      }
     }
   }
 }

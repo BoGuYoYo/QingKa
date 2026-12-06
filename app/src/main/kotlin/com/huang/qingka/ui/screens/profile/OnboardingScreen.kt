@@ -80,6 +80,7 @@ fun ProfileSetupScreen(
 
   var initialized by remember { mutableStateOf(false) }
   var step by remember { mutableIntStateOf(0) }
+  var isSaving by remember { mutableStateOf(false) }
 
   var nickname by remember { mutableStateOf("轻卡用户") }
   var sex by remember { mutableStateOf(Sex.FEMALE) }
@@ -180,27 +181,34 @@ fun ProfileSetupScreen(
               )
             }
             PillButton(
-              text = if (step < 2) "下一步" else "开始使用轻卡",
+              text = if (step < 2) "下一步" else if (isSaving) "正在保存…" else "开始使用轻卡",
               onClick = {
                 if (step < 2) {
                   step += 1
-                } else {
+                } else if (!isSaving) {
+                  isSaving = true
                   viewModel.saveProfile(buildProfile(), seedInitialWeightIfEmpty = true, onDone = onCompleted)
                 }
               },
               modifier = Modifier.weight(1f),
               icon = if (step == 2) Icons.Rounded.Check else null,
+              enabled = !isSaving,
+              loading = isSaving,
             )
           }
           if (step == 2 && onCompletedAndConfigureAi != null) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
               TextButton(
+                enabled = !isSaving,
                 onClick = {
-                  viewModel.saveProfile(
-                    buildProfile(),
-                    seedInitialWeightIfEmpty = true,
-                    onDone = onCompletedAndConfigureAi,
-                  )
+                  if (!isSaving) {
+                    isSaving = true
+                    viewModel.saveProfile(
+                      buildProfile(),
+                      seedInitialWeightIfEmpty = true,
+                      onDone = onCompletedAndConfigureAi,
+                    )
+                  }
                 },
               ) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = QingKaColors.MintDark, modifier = Modifier.size(16.dp))
@@ -211,12 +219,17 @@ fun ProfileSetupScreen(
           }
         } else {
           PillButton(
-            text = "保存修改",
+            text = if (isSaving) "正在保存…" else "保存修改",
             onClick = {
-              viewModel.saveProfile(buildProfile(), seedInitialWeightIfEmpty = false, onDone = onCompleted)
+              if (!isSaving) {
+                isSaving = true
+                viewModel.saveProfile(buildProfile(), seedInitialWeightIfEmpty = false, onDone = onCompleted)
+              }
             },
             modifier = Modifier.fillMaxWidth(),
             icon = Icons.Rounded.Check,
+            enabled = !isSaving,
+            loading = isSaving,
           )
         }
       }

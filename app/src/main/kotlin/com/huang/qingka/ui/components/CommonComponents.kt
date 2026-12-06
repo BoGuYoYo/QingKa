@@ -16,14 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BakeryDining
 import androidx.compose.material.icons.rounded.Coffee
-import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Icecream
 import androidx.compose.material.icons.rounded.LunchDining
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RamenDining
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -138,11 +139,11 @@ fun NumberStepper(
       .background(QingKaColors.SurfaceSubtle)
       .padding(horizontal = 4.dp, vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Box(
       modifier = Modifier
-        .size(28.dp)
+        .size(32.dp)
         .clip(CircleShape)
         .background(Color.White)
         .clickable {
@@ -164,11 +165,11 @@ fun NumberStepper(
         fontWeight = FontWeight.SemiBold,
         fontFeatureSettings = "tnum",
       ),
-      modifier = Modifier.padding(horizontal = 4.dp),
+      modifier = Modifier.padding(horizontal = 2.dp),
     )
     Box(
       modifier = Modifier
-        .size(28.dp)
+        .size(32.dp)
         .clip(CircleShape)
         .background(QingKaColors.MintContainer)
         .clickable {
@@ -232,6 +233,7 @@ fun MealIconRow(
   onLunchClick: () -> Unit,
   onDinnerClick: () -> Unit,
   onSnackClick: () -> Unit,
+  onTreatsClick: () -> Unit,
   onExerciseClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -244,6 +246,7 @@ fun MealIconRow(
     MealQuickButton("午餐", Icons.Rounded.LunchDining, Color(0xFF20B57F), QingKaColors.MintContainer, onLunchClick)
     MealQuickButton("晚餐", Icons.Rounded.RamenDining, QingKaColors.SkyBlue, QingKaColors.SkyBlueContainer, onDinnerClick)
     MealQuickButton("加餐", Icons.Rounded.Icecream, QingKaColors.Coral, QingKaColors.CoralContainer, onSnackClick)
+    MealQuickButton("零食", Icons.Rounded.Cookie, QingKaColors.Purple, QingKaColors.PurpleContainer, onTreatsClick)
     MealQuickButton("运动", Icons.AutoMirrored.Rounded.DirectionsRun, QingKaColors.Orange, QingKaColors.OrangeContainer, onExerciseClick)
   }
 }
@@ -260,13 +263,13 @@ private fun MealQuickButton(
     modifier = Modifier
       .clip(QingKaShapes.InnerTile)
       .clickable(onClick = onClick)
-      .padding(horizontal = 8.dp, vertical = 6.dp),
+      .padding(horizontal = 4.dp, vertical = 6.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(5.dp),
   ) {
     Box(
       modifier = Modifier
-        .size(44.dp)
+        .size(40.dp)
         .clip(CircleShape)
         .background(bg),
       contentAlignment = Alignment.Center,
@@ -275,12 +278,12 @@ private fun MealQuickButton(
         imageVector = icon,
         contentDescription = label,
         tint = tint,
-        modifier = Modifier.size(22.dp),
+        modifier = Modifier.size(20.dp),
       )
     }
     Text(
       text = label,
-      style = MaterialTheme.typography.labelMedium.copy(color = QingKaColors.TextPrimary),
+      style = MaterialTheme.typography.labelSmall.copy(color = QingKaColors.TextPrimary),
     )
   }
 }
