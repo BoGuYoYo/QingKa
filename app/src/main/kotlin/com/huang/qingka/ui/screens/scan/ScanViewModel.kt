@@ -1,0 +1,316 @@
+package com.huang.qingka.ui.screens.scan
+
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.huang.qingka.data.ai.AiException
+import com.huang.qingka.data.ai.AiVisionClient
+import com.huang.qingka.data.ai.AnalyzedFood
+import com.huang.qingka.data.db.FoodEntry
+import com.huang.qingka.data.prefs.AiConfig
+import com.huang.qingka.data.prefs.AiConfigStore
+import com.huang.qingka.data.repo.DiaryRepository
+import com.huang.qingka.data.util.ImageCompressor
+import com.huang.qingka.domain.FoodSource
+import com.huang.qingka.domain.MealType
+import com.huang.qingka.domain.NutritionCalculator
+import com.huang.qingka.ui.components.FoodDraft
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.LocalDate
+import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface ScanPhase {
+  data object Idle : ScanPhase
+  data class Analyzing(val photoPath: String, val modelName: String) : ScanPhase
+  data class Result(
+    val photoPath: String,
+    val items: List<AnalyzedFood>,
+    val aiNote: String,
+    val elapsedMs: Long,
+  ) : ScanPhase
+  data class Error(
+    val photoPath: String?,
+    val message: String,
+    val detail: String?,
+  ) : ScanPhase
+  data object Saved : ScanPhase
+}
+
+data class ScanUiState(
+  val epochDay: Long = LocalDate.now().toEpochDay(),
+  val selectedMeal: MealType = MealType.LUNCH,
+  val extraHint: String = "",
+  val aiConfig: AiConfig = AiConfig(),
+  val phase: ScanPhase = ScanPhase.Idle,
+) {
+  val isAiConfigured: Boolean get() = aiConfig.isConfigured
+}
+
+@HiltViewModel
+class ScanViewModel @Inject constructor(
+  savedStateHandle: SavedStateHandle,
+  private val configStore: AiConfigStore,
+  private val aiClient: AiVisionClient,
+  private val imageCompressor: ImageCompressor,
+  private val diaryRepository: DiaryRepository,
+) : ViewModel() {
+
+  private val initialMealName: String? = savedStateHandle["meal"]
+  private val initialEpochDay: Long = savedStateHandle["epochDay"] ?: LocalDate.now().toEpochDay()
+
+  private val _uiState = MutableStateFlow(
+    ScanUiState(
+      epochDay = initialEpochDay,
+      selectedMeal = runCatching { MealType.valueOf(initialMealName ?: "") }
+        .getOrDefault(defaultMealForCurrentHour()),
+    ),
+  )
+  val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
+
+  private var lastCompressedBytes: ByteArray? = null
+  private var lastSavedPhotoPath: String? = null
+  private var analyzeJob: Job? = null
+
+  init {
+    viewModelScope.launch {
+      configStore.configFlow.collect { cfg ->
+        _uiState.update { it.copy(aiConfig = cfg) }
+      }
+    }
+  }
+
+  fun createTempCameraUri(): Uri = imageCompressor.createTempCameraUri()
+
+  fun selectMeal(meal: MealType) {
+    _uiState.update { it.copy(selectedMeal = meal) }
+  }
+
+  fun updateExtraHint(hint: String) {
+    _uiState.update { it.copy(extraHint = hint) }
+  }
+
+  fun onImagePicked(uri: Uri) {
+    analyzeJob?.cancel()
+    analyzeJob = viewModelScope.launch {
+      val cfg = configStore.getCurrent()
+      if (!cfg.isConfigured) {
+        _uiState.update {
+          it.copy(
+            phase = ScanPhase.Error(
+              photoPath = null,
+              message = "请先配置大模型 API（Base URL、API Key 与视觉模型名）后再进行拍照识别",
+              detail = null,
+            ),
+          )
+        }
+        return@launch
+      }
+
+      val prepared = runCatching { imageCompressor.compressAndSave(uri) }.getOrElse { err ->
+        _uiState.update {
+          it.copy(
+            phase = ScanPhase.Error(
+              photoPath = null,
+              message = err.message ?: "读取或压缩图片失败，请换一张图片重试",
+              detail = null,
+            ),
+          )
+        }
+        return@launch
+      }
+
+      lastCompressedBytes = prepared.jpegBytes
+      lastSavedPhotoPath = prepared.savedFilePath
+      runAnalysis(cfg, prepared.jpegBytes, prepared.savedFilePath)
+    }
+  }
+
+  fun retryAnalysis() {
+    val bytes = lastCompressedBytes
+    val path = lastSavedPhotoPath
+    if (bytes == null || path == null) {
+      resetToIdle()
+      return
+    }
+    analyzeJob?.cancel()
+    analyzeJob = viewModelScope.launch {
+      val cfg = configStore.getCurrent()
+      runAnalysis(cfg, bytes, path)
+    }
+  }
+
+  fun cancelAnalysis() {
+    analyzeJob?.cancel()
+    resetToIdle()
+  }
+
+  fun resetToIdle() {
+    _uiState.update { it.copy(phase = ScanPhase.Idle) }
+  }
+
+  private suspend fun runAnalysis(cfg: AiConfig, jpegBytes: ByteArray, photoPath: String) {
+    _uiState.update {
+      it.copy(phase = ScanPhase.Analyzing(photoPath = photoPath, modelName = cfg.model))
+    }
+
+    val stateSnapshot = _uiState.value
+    val result = aiClient.analyze(
+      config = cfg,
+      jpegBytes = jpegBytes,
+      meal = stateSnapshot.selectedMeal,
+      extraUserHint = stateSnapshot.extraHint,
+    )
+
+    result.fold(
+      onSuccess = { outcome ->
+        _uiState.update {
+          it.copy(
+            phase = ScanPhase.Result(
+              photoPath = photoPath,
+              items = outcome.analysis.foods,
+              aiNote = outcome.analysis.note,
+              elapsedMs = outcome.elapsedMs,
+            ),
+          )
+        }
+      },
+      onFailure = { err ->
+        val aiErr = err as? AiException
+        _uiState.update {
+          it.copy(
+            phase = ScanPhase.Error(
+              photoPath = photoPath,
+              message = aiErr?.userMessage ?: (err.message ?: "AI 识别失败，请重试"),
+              detail = aiErr?.detail,
+            ),
+          )
+        }
+      },
+    )
+  }
+
+  fun updateItemGrams(localId: String, newGrams: Double) {
+    _uiState.update { state ->
+      val res = state.phase as? ScanPhase.Result ?: return@update state
+      val updated = res.items.map { item ->
+        if (item.localId == localId) {
+          val scaled = NutritionCalculator.scaleByGrams(
+            oldGrams = item.grams,
+            newGrams = newGrams,
+            kcal = item.kcal,
+            protein = item.protein,
+            fat = item.fat,
+            carbs = item.carbs,
+          )
+          item.copy(
+            grams = scaled.grams,
+            kcal = scaled.kcal,
+            protein = scaled.protein,
+            fat = scaled.fat,
+            carbs = scaled.carbs,
+          )
+        } else {
+          item
+        }
+      }
+      state.copy(phase = res.copy(items = updated))
+    }
+  }
+
+  fun updateItemFull(localId: String, draft: FoodDraft) {
+    _uiState.update { state ->
+      val res = state.phase as? ScanPhase.Result ?: return@update state
+      val updated = res.items.map { item ->
+        if (item.localId == localId) {
+          item.copy(
+            name = draft.name,
+            grams = draft.grams,
+            kcal = draft.kcal,
+            protein = draft.protein,
+            fat = draft.fat,
+            carbs = draft.carbs,
+          )
+        } else {
+          item
+        }
+      }
+      state.copy(phase = res.copy(items = updated))
+    }
+  }
+
+  fun removeItem(localId: String) {
+    _uiState.update { state ->
+      val res = state.phase as? ScanPhase.Result ?: return@update state
+      state.copy(phase = res.copy(items = res.items.filterNot { it.localId == localId }))
+    }
+  }
+
+  fun addManualItem(draft: FoodDraft) {
+    _uiState.update { state ->
+      val newFood = AnalyzedFood(
+        name = draft.name,
+        grams = draft.grams,
+        kcal = draft.kcal,
+        protein = draft.protein,
+        fat = draft.fat,
+        carbs = draft.carbs,
+        confidence = 1.0,
+      )
+      when (val p = state.phase) {
+        is ScanPhase.Result -> state.copy(phase = p.copy(items = p.items + newFood))
+        else -> state.copy(
+          phase = ScanPhase.Result(
+            photoPath = lastSavedPhotoPath.orEmpty(),
+            items = listOf(newFood),
+            aiNote = "",
+            elapsedMs = 0L,
+          ),
+        )
+      }
+    }
+  }
+
+  fun saveAllToDiary() {
+    val state = _uiState.value
+    val res = state.phase as? ScanPhase.Result ?: return
+    if (res.items.isEmpty()) return
+
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val entries = res.items.mapIndexed { idx, item ->
+        FoodEntry(
+          epochDay = state.epochDay,
+          meal = state.selectedMeal,
+          name = item.name,
+          grams = item.grams,
+          kcal = item.kcal,
+          protein = item.protein,
+          fat = item.fat,
+          carbs = item.carbs,
+          photoPath = res.photoPath.takeIf { it.isNotBlank() },
+          source = if (res.elapsedMs > 0) FoodSource.AI else FoodSource.MANUAL,
+          createdAt = now + idx,
+        )
+      }
+      diaryRepository.addFoods(entries)
+      _uiState.update { it.copy(phase = ScanPhase.Saved) }
+    }
+  }
+
+  private fun defaultMealForCurrentHour(): MealType {
+    val hour = java.time.LocalTime.now().hour
+    return when {
+      hour < 10 -> MealType.BREAKFAST
+      hour < 15 -> MealType.LUNCH
+      hour < 21 -> MealType.DINNER
+      else -> MealType.SNACK
+    }
+  }
+}

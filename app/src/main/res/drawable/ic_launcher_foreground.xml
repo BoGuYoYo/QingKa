@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Mint leaf + soft calorie ring -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28C41,28 31,41 31,55C31,67 41,77 54,77C67,77 77,67 77,55C77,41 67,28 54,28ZM54,68C45.7,68 39.5,62 39.5,54.2C39.5,45.5 46,37 54,37C62,37 68.5,45.5 68.5,54.2C68.5,62 62.3,68 54,68Z" />
+    <path
+        android:fillColor="#E4F8F0"
+        android:pathData="M54,43C48,47 45,52 46,58C47,62 50,64 54,64C58,64 61,61 62,57C63,51 60,46 54,43Z" />
+</vector>

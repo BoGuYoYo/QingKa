@@ -1,0 +1,215 @@
+package com.huang.qingka.ui.screens.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.huang.qingka.data.db.ExerciseEntry
+import com.huang.qingka.data.db.FoodEntry
+import com.huang.qingka.data.db.WeightEntry
+import com.huang.qingka.data.prefs.AiConfig
+import com.huang.qingka.data.prefs.AiConfigStore
+import com.huang.qingka.data.prefs.ProfileStore
+import com.huang.qingka.data.repo.DiaryRepository
+import com.huang.qingka.data.repo.WeightRepository
+import com.huang.qingka.domain.FoodSource
+import com.huang.qingka.domain.MacroTargets
+import com.huang.qingka.domain.MealType
+import com.huang.qingka.domain.NutritionCalculator
+import com.huang.qingka.domain.UserProfile
+import com.huang.qingka.domain.WeightProgress
+import com.huang.qingka.ui.components.FoodDraft
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.LocalDate
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class HomeUiState(
+  val selectedEpochDay: Long = LocalDate.now().toEpochDay(),
+  val profile: UserProfile = UserProfile(),
+  val aiConfig: AiConfig = AiConfig(),
+  val hideWeightNumbers: Boolean = false,
+  val foods: List<FoodEntry> = emptyList(),
+  val exercises: List<ExerciseEntry> = emptyList(),
+  val weightsDesc: List<WeightEntry> = emptyList(),
+  val targetKcal: Double = 1800.0,
+  val foodKcal: Double = 0.0,
+  val exerciseKcal: Double = 0.0,
+  val remainingKcal: Double = 1800.0,
+  val carbsGrams: Double = 0.0,
+  val proteinGrams: Double = 0.0,
+  val fatGrams: Double = 0.0,
+  val macroTargets: MacroTargets = MacroTargets(225.0, 90.0, 60.0),
+  val weightProgress: WeightProgress = WeightProgress(55.0, 55.0, 50.0, 0f, 0.0, "已减重(公斤)"),
+  val remainingPlanDays: Int = 60,
+  val latestWeight: WeightEntry? = null,
+) {
+  val isToday: Boolean get() = selectedEpochDay == LocalDate.now().toEpochDay()
+  val foodsByMeal: Map<MealType, List<FoodEntry>>
+    get() = MealType.entries.associateWith { m -> foods.filter { it.meal == m } }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+  private val diaryRepository: DiaryRepository,
+  private val weightRepository: WeightRepository,
+  private val profileStore: ProfileStore,
+  private val aiConfigStore: AiConfigStore,
+) : ViewModel() {
+
+  private val selectedDayFlow = MutableStateFlow(LocalDate.now().toEpochDay())
+  private val hideWeightFlow = MutableStateFlow(false)
+
+  private val dayDataFlow = selectedDayFlow.flatMapLatest { day ->
+    combine(
+      diaryRepository.observeFoodsByDay(day),
+      diaryRepository.observeExercisesByDay(day),
+    ) { foods, exercises -> Triple(day, foods, exercises) }
+  }
+
+  val uiState: StateFlow<HomeUiState> = combine(
+    dayDataFlow,
+    profileStore.profileFlow,
+    aiConfigStore.configFlow,
+    weightRepository.observeAllDesc(),
+    hideWeightFlow,
+  ) { (day, foods, exercises), profile, aiConfig, weightsDesc, hideWeight ->
+    val latestWeight = weightsDesc.firstOrNull()
+    val currentKg = latestWeight?.kg ?: profile.initialWeightKg
+    val targetKcal = NutritionCalculator.dailyTargetForProfile(profile, currentKg)
+    val foodKcal = foods.sumOf { it.kcal }
+    val exerciseKcal = exercises.sumOf { it.kcal }
+    val remaining = NutritionCalculator.remainingKcal(targetKcal, foodKcal, exerciseKcal)
+    val macroTargets = NutritionCalculator.macroTargets(targetKcal)
+    val weightProg = NutritionCalculator.weightProgress(
+      initialKg = profile.initialWeightKg,
+      currentKg = currentKg,
+      targetKg = profile.targetWeightKg,
+    )
+    val planRemaining = NutritionCalculator.remainingPlanDays(
+      startEpochDay = profile.planStartEpochDay,
+      planDays = profile.planDays,
+      todayEpochDay = LocalDate.now().toEpochDay(),
+    )
+
+    HomeUiState(
+      selectedEpochDay = day,
+      profile = profile,
+      aiConfig = aiConfig,
+      hideWeightNumbers = hideWeight,
+      foods = foods,
+      exercises = exercises,
+      weightsDesc = weightsDesc,
+      targetKcal = targetKcal,
+      foodKcal = foodKcal,
+      exerciseKcal = exerciseKcal,
+      remainingKcal = remaining,
+      carbsGrams = foods.sumOf { it.carbs },
+      proteinGrams = foods.sumOf { it.protein },
+      fatGrams = foods.sumOf { it.fat },
+      macroTargets = macroTargets,
+      weightProgress = weightProg,
+      remainingPlanDays = planRemaining,
+      latestWeight = latestWeight,
+    )
+  }.stateIn(
+    scope = viewModelScope,
+    started = SharingStarted.WhileSubscribed(5_000),
+    initialValue = HomeUiState(),
+  )
+
+  fun previousDay() {
+    selectedDayFlow.value -= 1L
+  }
+
+  fun nextDay() {
+    val today = LocalDate.now().toEpochDay()
+    if (selectedDayFlow.value < today) {
+      selectedDayFlow.value += 1L
+    }
+  }
+
+  fun jumpToToday() {
+    selectedDayFlow.value = LocalDate.now().toEpochDay()
+  }
+
+  fun toggleHideWeight() {
+    hideWeightFlow.value = !hideWeightFlow.value
+  }
+
+  fun addManualFood(draft: FoodDraft) {
+    viewModelScope.launch {
+      diaryRepository.addFood(
+        FoodEntry(
+          epochDay = selectedDayFlow.value,
+          meal = draft.meal,
+          name = draft.name,
+          grams = draft.grams,
+          kcal = draft.kcal,
+          protein = draft.protein,
+          fat = draft.fat,
+          carbs = draft.carbs,
+          source = FoodSource.MANUAL,
+        ),
+      )
+    }
+  }
+
+  fun updateFood(existing: FoodEntry, draft: FoodDraft) {
+    viewModelScope.launch {
+      diaryRepository.updateFood(
+        existing.copy(
+          meal = draft.meal,
+          name = draft.name,
+          grams = draft.grams,
+          kcal = draft.kcal,
+          protein = draft.protein,
+          fat = draft.fat,
+          carbs = draft.carbs,
+        ),
+      )
+    }
+  }
+
+  fun deleteFood(id: Long) {
+    viewModelScope.launch {
+      diaryRepository.deleteFood(id)
+    }
+  }
+
+  fun addExercise(name: String, kcal: Double) {
+    viewModelScope.launch {
+      diaryRepository.addExercise(
+        ExerciseEntry(
+          epochDay = selectedDayFlow.value,
+          name = name.trim().ifBlank { "运动消耗" },
+          kcal = kcal.coerceAtLeast(0.0),
+        ),
+      )
+    }
+  }
+
+  fun deleteExercise(id: Long) {
+    viewModelScope.launch {
+      diaryRepository.deleteExercise(id)
+    }
+  }
+
+  fun addWeight(kg: Double) {
+    viewModelScope.launch {
+      weightRepository.addWeight(selectedDayFlow.value, kg.coerceIn(20.0, 300.0))
+    }
+  }
+
+  fun deleteWeight(id: Long) {
+    viewModelScope.launch {
+      weightRepository.deleteWeight(id)
+    }
+  }
+}
