@@ -8,7 +8,10 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -22,10 +25,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 data class AiAnalysisOutcome(
   val analysis: FoodAnalysis,
@@ -107,13 +113,15 @@ class AiVisionClient(
 
       val startMs = System.currentTimeMillis()
       val rawBody = try {
-        client.newCall(request).execute().use { response ->
+        client.awaitResponse(request).use { response ->
           val bodyStr = response.body?.string().orEmpty()
           if (!response.isSuccessful) {
             throw mapHttpError(response.code, bodyStr)
           }
           bodyStr
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: AiException) {
         throw e
       } catch (e: SocketTimeoutException) {
@@ -132,8 +140,33 @@ class AiVisionClient(
         analysis = analysis,
         elapsedMs = System.currentTimeMillis() - startMs,
       )
+    }.onFailure { err ->
+      if (err is CancellationException) throw err
     }
   }
+
+  private suspend fun OkHttpClient.awaitResponse(request: Request): Response =
+    suspendCancellableCoroutine { cont ->
+      val call = newCall(request)
+      cont.invokeOnCancellation { call.cancel() }
+      call.enqueue(
+        object : Callback {
+          override fun onFailure(call: Call, e: IOException) {
+            if (cont.isActive) {
+              cont.resumeWithException(e)
+            }
+          }
+
+          override fun onResponse(call: Call, response: Response) {
+            if (cont.isActive) {
+              cont.resume(response) { _, res, _ -> res.close() }
+            } else {
+              response.close()
+            }
+          }
+        },
+      )
+    }
 
   private fun extractAssistantContent(responseBody: String): String {
     val root = runCatching { json.parseToJsonElement(responseBody).jsonObject }

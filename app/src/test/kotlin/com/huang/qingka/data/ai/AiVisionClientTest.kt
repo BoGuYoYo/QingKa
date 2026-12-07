@@ -2,6 +2,10 @@ package com.huang.qingka.data.ai
 
 import com.huang.qingka.data.prefs.AiConfig
 import com.huang.qingka.domain.MealType
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -10,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -84,5 +89,32 @@ class AiVisionClientTest {
     val rVision = client.analyze(baseCfg, byteArrayOf(1, 2), MealType.SNACK)
     assertTrue(rVision.isFailure)
     assertTrue((rVision.exceptionOrNull() as AiException).userMessage.contains("不支持图片"))
+  }
+
+  @Test
+  fun cancelsUnderlyingHttpCallWhenCoroutineIsCancelled() = runBlocking {
+    server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+    val cfg = AiConfig(
+      baseUrl = server.url("/v1").toString(),
+      apiKey = "sk-cancel-test",
+      model = "qwen-vl-max",
+      timeoutSec = 30,
+    )
+
+    val job = launch(Dispatchers.Default) {
+      client.analyze(cfg, byteArrayOf(1, 2, 3), MealType.LUNCH)
+    }
+
+    // Wait until the server actually receives the HTTP request
+    val recorded = server.takeRequest(5, TimeUnit.SECONDS)
+    assertTrue(recorded != null)
+
+    val cancelStart = System.currentTimeMillis()
+    job.cancel()
+    job.join()
+    val elapsed = System.currentTimeMillis() - cancelStart
+
+    assertTrue(job.isCancelled)
+    assertTrue("Expected fast cancellation without waiting for socket timeout, took ${elapsed}ms", elapsed < 2_000L)
   }
 }
