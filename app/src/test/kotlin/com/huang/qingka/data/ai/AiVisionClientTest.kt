@@ -64,9 +64,42 @@ class AiVisionClientTest {
     val reqBody = json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
     assertEquals("qwen-vl-max", reqBody["model"]!!.jsonPrimitive.content)
     assertEquals("json_object", reqBody["response_format"]!!.jsonObject["type"]!!.jsonPrimitive.content)
-    val userContent = reqBody["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray
+    val messages = reqBody["messages"]!!.jsonArray
+    val systemText = messages[0].jsonObject["content"]!!.jsonPrimitive.content
+    assertEquals(Prompts.DEFAULT_SYSTEM_PROMPT, systemText)
+    val userContent = messages[1].jsonObject["content"]!!.jsonArray
+    val userText = userContent[0].jsonObject["text"]!!.jsonPrimitive.content
+    assertTrue(userText.contains(Prompts.DEFAULT_SYSTEM_PROMPT))
+    assertTrue(userText.contains("午餐"))
+    assertTrue(userText.contains("JSON"))
     val imageUrl = userContent[1].jsonObject["image_url"]!!.jsonObject["url"]!!.jsonPrimitive.content
     assertTrue(imageUrl.startsWith("data:image/jpeg;base64,"))
+  }
+
+  @Test
+  fun embedsCustomPromptIntoBothSystemAndUserMessagesForRelayCompatibility() = runTest {
+    val assistantJson = """{"foods":[{"name":"鸡胸肉","grams":120,"kcal":160,"protein":31.0,"fat":3.2,"carbs":0.0,"confidence":0.9}],"note":"高蛋白"}"""
+    val mockResp = """{"choices":[{"message":{"content":${Json.encodeToString(assistantJson)}}}]}"""
+    server.enqueue(MockResponse().setResponseCode(200).setBody(mockResp))
+
+    val custom = "自定义严格规则：只返回 JSON 对象。"
+    val cfg = AiConfig(
+      baseUrl = server.url("/v1").toString(),
+      apiKey = "sk-relay",
+      model = "gpt-4o-mini",
+      customPrompt = "  $custom  ",
+    )
+    val result = client.analyze(cfg, byteArrayOf(9, 8, 7), MealType.DINNER, extraUserHint = "去皮水煮")
+    assertTrue(result.isSuccess)
+
+    val recorded = server.takeRequest()
+    val reqBody = json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+    val messages = reqBody["messages"]!!.jsonArray
+    assertEquals(custom, messages[0].jsonObject["content"]!!.jsonPrimitive.content)
+    val userText = messages[1].jsonObject["content"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
+    assertTrue(userText.contains(custom))
+    assertTrue(userText.contains("晚餐"))
+    assertTrue(userText.contains("去皮水煮"))
   }
 
   @Test

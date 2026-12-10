@@ -58,12 +58,15 @@ class AiVisionClient(
       }
 
       val url = Endpoint.chatCompletions(config.baseUrl)
-      val systemPrompt = config.customPrompt.ifBlank { Prompts.DEFAULT_SYSTEM_PROMPT }
+      val effectivePrompt = config.customPrompt.trim().ifBlank { Prompts.DEFAULT_SYSTEM_PROMPT }
       val userText = buildString {
-        append("这是我的${meal.label}，请识别图片中的食物并估算克数、热量和三大营养素。")
+        appendLine("【识别任务与输出规范（必须严格遵守）】")
+        appendLine(effectivePrompt)
+        appendLine()
+        append("【本次餐食】这是我的${meal.label}，请根据图片识别食物并严格按上述 JSON 格式直接输出结果，不要输出任何非 JSON 说明文字。")
         if (extraUserHint.isNotBlank()) {
-          append("补充说明：")
-          append(extraUserHint)
+          append("\n【用户补充说明】")
+          append(extraUserHint.trim())
         }
       }
       val base64Image = Base64.getEncoder().encodeToString(jpegBytes)
@@ -77,7 +80,7 @@ class AiVisionClient(
         putJsonArray("messages") {
           addJsonObject {
             put("role", "system")
-            put("content", systemPrompt)
+            put("content", effectivePrompt)
           }
           addJsonObject {
             put("role", "user")
